@@ -39,12 +39,14 @@ class SampleConfig:
 def load_sample(name: str) -> SampleConfig: ...
 def find_seeds(input_base: Path, config: SampleConfig) -> list[int]:
     """Seeds present under input_base, sorted."""
-def read_generation_commit(seed_directory: Path, config: SampleConfig) -> str:
-    """The multidetector-dataset commit from the seed's PROVENANCE file. Raises ValueError if absent."""
+def read_generation_provenance(seed_directory: Path, config: SampleConfig) -> GenerationProvenance:
+    """(commit, uncommitted text) from the seed's PROVENANCE file. Raises ValueError if either is absent."""
 
 # writers/parquet.py
-def provenance_metadata(config: SampleConfig, seed: int, generation_commit: str, input_file: str) -> dict[str, str]:
-    """Key-value metadata of docs/DESIGN.md, plus colviews.input_file."""
+def provenance_metadata(config: SampleConfig, seed: int, generation: GenerationProvenance, input_file: str) -> dict[str, str]:
+    """Key-value metadata of docs/DESIGN.md for a per-seed file."""
+def manifest_provenance_metadata(config: SampleConfig, converted_files: Sequence[Path]) -> dict[str, str]:
+    """Key-value metadata of docs/DESIGN.md for the manifest, from the converted files' own metadata."""
 def write_chunks(chunks: Iterable[ak.Array], path: Path, metadata: Mapping[str, str]) -> int:
     """Write one Parquet file (zstd), one row group per chunk, and return its row count. Writes to a temporary name and
     renames, so a file at `path` is always complete."""
@@ -61,7 +63,7 @@ class PairingReport:
     @property
     def ok(self) -> bool: ...
 
-def build_manifest(sample_directory: Path, sources: Sequence[str]) -> tuple[pa.Table, PairingReport]:
+def build_manifest(sample_directory: Path, config: SampleConfig) -> tuple[pa.Table, PairingReport]:
     """Join the converted sources on (seed, event_number). One row per key, sorted by key, with columns seed, event_number,
     paired (bool), and for each source <source>_file (path relative to the sample directory) and <source>_entry (row in that
     file, which is the entry in the input file; -1 when absent). A duplicated key is not paired."""

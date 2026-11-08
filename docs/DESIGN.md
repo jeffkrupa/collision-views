@@ -122,5 +122,7 @@ A shallow-copy field becomes the column `<prefix>_<field>` on the collection, he
 ```
 
 Every Parquet file carries in its key-value metadata: `colviews.production` (e.g. `prod100k_v1`),
-`colviews.generation_commit` (from the seed's `PROVENANCE` file), `colviews.sample`, `colviews.seed`, `colviews.version`.
+`colviews.generation_commit` and `colviews.generation_uncommitted` (from the seed's `PROVENANCE` file), `colviews.sample`,
+`colviews.version`. Per-seed files also carry `colviews.seed` and `colviews.input_file`. The manifest spans seeds, so its
+commit is the sorted unique list, comma-joined, and its `uncommitted` names the affected seeds.
 Outputs contain no timestamps, so reruns are byte-identical.

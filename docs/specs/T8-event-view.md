@@ -36,7 +36,8 @@ Object lists: jets (AK4, and large-R where declared), electrons, muons, photons,
 ## `colviews validate <config> --out DIR`
 
 Exit non-zero, naming the problem, unless: the manifest exists and every row is paired; every referenced file exists, is
-readable and has the row count the manifest implies; every Parquet file has complete provenance metadata; and `rho`, `mu`,
+readable and has the row count the manifest implies; every Parquet file has complete provenance metadata (`docs/DESIGN.md`:
+`colviews.seed` only on per-seed files); and `rho`, `mu`,
 `n_vertices` and the reco vertex coordinates are in plausible ranges. The ranges catch a unit error: |z| of a vertex below
 300 mm, ρ below 100 GeV. NaN is a legal value and is skipped (`docs/DECISIONS.md`, D14): the ATLAS dummy vertex is NaN in
 every event, and `reco_vertex_*` is NaN in an event without a primary vertex.

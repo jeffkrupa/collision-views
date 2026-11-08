@@ -28,8 +28,8 @@ Waves run in order; tasks inside a wave run in parallel.
 | T5 | 2 | CMS NanoAOD schema and reader, CMS facts | T2, T3 | merged |
 | T6a | 2 | ATLAS PHYSLITE schema and reader without links, ATLAS facts | T3 | merged |
 | T6b | 3 | ATLAS links, link facts | T1, T2, T6a | merged |
-| T7 | 4 | Parquet writer, sample config, pairing manifest, `convert` / `pair` | T4, T5, T6b | implementing |
-| T8 | 5 | Event-level view, `build events` / `validate` / `info`, cross-source facts, measurement script | T7 | specified |
+| T7 | 4 | Parquet writer, sample config, pairing manifest, `convert` / `pair` | T4, T5, T6b | merged |
+| T8 | 5 | Event-level view, `build events` / `validate` / `info`, cross-source facts, measurement script | T7 | implementing |
 
 Status values: – (not specified), specified, implementing, in review, changes requested, merged (commit).
 
@@ -38,5 +38,6 @@ Status values: – (not specified), specified, implementing, in review, changes 
 - Physics-closure table (needs the common truth jets): M2.
 - PF candidate ↔ truth matching as a stored per-object column (the brief makes it its own module): M2. M1 builds and tests the ΔR and p4 primitives only.
 - METMaker: needs AnalysisBase, so it is an optional derived step, planned for M2. Until then the ATLAS event table has no final reco MET.
-- Batch submission: M4.
+- Batch submission: M4. It also owns reading `root://` inputs directly (with the EOS token), and removing leftover `.tmp`
+  files from killed jobs, which pairing ignores but which use disk.
 - Loader round-trip tests: M3. M1 tests the Parquet round trip at the awkward level.
