@@ -28,6 +28,15 @@ D_ZERO = 421
 D_STAR_PLUS = 413
 BOTTOM_QUARK = 5
 CHARM_QUARK = 4
+BOTTOM_DIQUARK = 5101
+KAON = 321
+J_PSI = 443
+PSI_2S = 100443
+CHI_C1 = 20443
+UPSILON = 553
+B_C = 541
+XI_CC = 4422
+OMEGA_CCC = 4444
 
 JET_TYPE = (
     "var * {pt: float32, eta: float32, phi: float32, mass: float32, hadron_flavour_ghost: int8, "
@@ -155,14 +164,52 @@ def test_a_jet_with_a_b_and_a_c_hadron_is_5_only_c_is_4_and_neither_is_0():
     assert jets.n_c_hadrons_ghost.to_list() == [[1, 1, 0]]
 
 
-@pytest.mark.parametrize("quark", [BOTTOM_QUARK, CHARM_QUARK])
-def test_a_quark_is_not_a_hadron_and_never_labels_a_jet(quark):
-    event = _single_jet(_particle(quark, 60.0, 0.0, 1.0, status=23))
+@pytest.mark.parametrize("parton", [BOTTOM_QUARK, CHARM_QUARK, BOTTOM_DIQUARK])
+def test_a_quark_or_diquark_is_not_a_hadron_and_never_labels_a_jet(parton):
+    event = _single_jet(_particle(parton, 60.0, 0.0, 1.0, status=23))
     is_b, is_c = weakly_decaying_hadrons(_events(event))
     assert ak.sum(is_b) == 0 and ak.sum(is_c) == 0
     jets = build_truth_jets(_events(event))
     assert jets.hadron_flavour_ghost.to_list() == [[0]]
     assert jets.hadron_flavour_cone.to_list() == [[0]]
+
+
+@pytest.mark.parametrize("quarkonium", [J_PSI, PSI_2S, CHI_C1, UPSILON])
+def test_a_quarkonium_above_the_pt_minimum_labels_nothing(quarkonium):
+    """Mesons of a heavy quark and its own antiquark do not decay weakly (D21)."""
+    event = _single_jet(_hadron(quarkonium, 30.0, 0.0, 1.0))
+    is_b, is_c = weakly_decaying_hadrons(_events(event))
+    assert ak.sum(is_b) == 0 and ak.sum(is_c) == 0
+    jets = build_truth_jets(_events(event))
+    assert jets.hadron_flavour_ghost.to_list() == [[0]]
+    assert jets.hadron_flavour_cone.to_list() == [[0]]
+    assert jets.n_b_hadrons_ghost.to_list() == [[0]]
+    assert jets.n_c_hadrons_ghost.to_list() == [[0]]
+
+
+@pytest.mark.parametrize(("pdg_id", "label", "n_b", "n_c"), [(B_C, 5, 1, 1), (XI_CC, 4, 0, 1), (OMEGA_CCC, 4, 0, 1)])
+def test_open_flavour_hadrons_with_several_heavy_quarks_still_count(pdg_id, label, n_b, n_c):
+    jets = build_truth_jets(_events(_single_jet(_hadron(pdg_id, 30.0, 0.0, 1.0))))
+    assert jets.hadron_flavour_ghost.to_list() == [[label]]
+    assert jets.hadron_flavour_cone.to_list() == [[label]]
+    assert jets.n_b_hadrons_ghost.to_list() == [[n_b]]
+    assert jets.n_c_hadrons_ghost.to_list() == [[n_c]]
+
+
+def test_a_b_hadron_decaying_to_a_j_psi_is_still_the_last_b_hadron():
+    chain = [
+        _hadron(B_PLUS, 50.0, 0.0, 1.0, production=0, end=1),
+        _hadron(J_PSI, 30.0, 0.0, 1.0, production=1, end=2),
+        _particle(KAON, 20.0, 0.0, 1.0, production=1),
+        _particle(MUON, 30.0, 0.0, 1.0, production=2),
+    ]
+    is_b, is_c = weakly_decaying_hadrons(_events(chain))
+    assert is_b.to_list() == [[True, False, False, False]]
+    assert is_c.to_list() == [[False, False, False, False]]
+    jets = build_truth_jets(_events(chain))
+    assert jets.hadron_flavour_ghost.to_list() == [[5]]
+    assert jets.n_b_hadrons_ghost.to_list() == [[1]]
+    assert jets.n_c_hadrons_ghost.to_list() == [[0]]
 
 
 def test_ghost_hadrons_change_neither_the_jet_nor_its_constituents():
@@ -186,14 +233,15 @@ def test_constituent_index_counts_positions_in_the_hepmc_particle_list():
     assert build_truth_jets(_events(event)).constituent_index.to_list() == [[[1, 3]]]
 
 
-def test_cone_label_goes_only_to_the_nearest_jet():
-    """Two jets 0.45 apart: a hadron 0.2 from the harder and 0.25 from the softer labels only the harder."""
+@pytest.mark.parametrize(("hadron_eta", "cone_labels"), [(0.2, [[5, 0]]), (0.25, [[0, 5]])])
+def test_cone_label_goes_only_to_the_nearest_jet(hadron_eta, cone_labels):
+    """Two jets 0.45 apart, both within 0.3 of the hadron: the nearer is labelled, whether or not it is the harder."""
     event = [
         _particle(PION, 50.0, 0.0, 1.0),
         _particle(PION, 40.0, 0.45, 1.0),
-        _hadron(B_PLUS, 10.0, 0.2, 1.0),
+        _hadron(B_PLUS, 10.0, hadron_eta, 1.0),
     ]
-    assert build_truth_jets(_events(event)).hadron_flavour_cone.to_list() == [[5, 0]]
+    assert build_truth_jets(_events(event)).hadron_flavour_cone.to_list() == cone_labels
 
 
 @pytest.mark.parametrize(

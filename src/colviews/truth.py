@@ -40,11 +40,17 @@ def _is_hadron_with_quark(pdg_ids: np.ndarray, has_quark: Callable[[int], bool])
     return np.isin(pdg_ids, flavoured)
 
 
+def _is_quarkonium(pdg_id: int) -> bool:
+    """A meson of a heavy quark and its own antiquark (J/psi, chi_c, h_c, Upsilon, ...), from its id's quark digits."""
+    return pdgid.is_meson(pdg_id) and (abs(pdg_id) // 100 % 10, abs(pdg_id) // 10 % 10) in ((4, 4), (5, 5))
+
+
 def weakly_decaying_hadrons(particles: ak.Array) -> tuple[ak.Array, ak.Array]:
     """(is_b, is_c): var * bool masks over the event's HepMC particles, True for a weakly decaying B (C) hadron.
 
     A hadron containing a bottom (charm) quark is weakly decaying when none of its direct children is a hadron of the
-    same flavour (D21), so B* -> B gamma and B0 -> anti-B0 count once, as the last B hadron. A B_c counts in both masks.
+    same flavour (D21), so B* -> B gamma and B0 -> anti-B0 count once, as the last B hadron. Quarkonia do not decay
+    weakly and are never marked. Open-flavour hadrons with two heavy quarks are: a B_c can be in both masks.
 
     particles needs pdg_id, production_vertex_index and end_vertex_index (positions in the event's vertex list, as the
     hepmc3 reader writes them, -1 for none). No momentum cut is applied here.
@@ -54,12 +60,13 @@ def weakly_decaying_hadrons(particles: ak.Array) -> tuple[ak.Array, ak.Array]:
     pdg_ids = ak.to_numpy(ak.flatten(particles.pdg_id))
     production = _event_unique_vertex(particles.production_vertex_index, event)
     end = _event_unique_vertex(particles.end_vertex_index, event)
+    is_quarkonium = np.isin(pdg_ids, [pdg_id for pdg_id in np.unique(pdg_ids).tolist() if _is_quarkonium(pdg_id)])
 
     masks = []
     for has_quark in (pdgid.has_bottom, pdgid.has_charm):
         is_hadron_of_flavour = _is_hadron_with_quark(pdg_ids, has_quark)
-        last_of_flavour = is_hadron_of_flavour & ~_has_same_flavour_hadron_child(is_hadron_of_flavour, production, end)
-        masks.append(ak.unflatten(last_of_flavour, n_particles))
+        has_child = _has_same_flavour_hadron_child(is_hadron_of_flavour, production, end)
+        masks.append(ak.unflatten(is_hadron_of_flavour & ~is_quarkonium & ~has_child, n_particles))
     return masks[0], masks[1]
 
 
