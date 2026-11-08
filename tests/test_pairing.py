@@ -1,0 +1,234 @@
+"""The manifest and its report, on small synthetic Parquet files holding only what pairing reads."""
+
+import json
+from pathlib import Path
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from colviews.cli import main
+from colviews.pairing import build_manifest, write_manifest
+from colviews.samples import load_sample
+
+SAMPLE_NAME = "prod100k_v1_ttbar_13TeV"
+SOURCES = ("hepmc3", "atlas_physlite", "cms_nano")
+
+
+def _write_source(sample_directory: Path, source: str, seed: int, event_numbers: list[int]) -> None:
+    """A converted source file, with one row per event number in the given order."""
+    directory = sample_directory / source
+    directory.mkdir(parents=True, exist_ok=True)
+    table = pa.table(
+        {"seed": pa.array([seed] * len(event_numbers), pa.int64()), "event_number": pa.array(event_numbers, pa.int64())}
+    )
+    pq.write_table(table, directory / f"seed{seed}.parquet")
+
+
+def _write_all_sources(sample_directory: Path, seed: int, event_numbers: list[int]) -> None:
+    for source in SOURCES:
+        _write_source(sample_directory, source, seed, event_numbers)
+
+
+def _rows(manifest: pa.Table) -> dict[tuple[int, int], dict]:
+    return {(row["seed"], row["event_number"]): row for row in manifest.to_pylist()}
+
+
+def test_complete_sample_is_paired_and_each_source_keeps_its_own_order(tmp_path):
+    _write_source(tmp_path, "hepmc3", 5, [1, 2, 3])
+    _write_source(tmp_path, "atlas_physlite", 5, [3, 1, 2])
+    _write_source(tmp_path, "cms_nano", 5, [2, 3, 1])
+
+    manifest, report = build_manifest(tmp_path, SOURCES)
+
+    assert report.ok
+    assert report.n_paired == 3
+    assert report.sources == SOURCES
+    assert report.n_events == {"hepmc3": 3, "atlas_physlite": 3, "cms_nano": 3}
+    assert all(not keys for keys in report.missing.values())
+    assert all(not keys for keys in report.duplicates.values())
+
+    assert manifest.column_names == [
+        "seed",
+        "event_number",
+        "paired",
+        "hepmc3_file",
+        "hepmc3_entry",
+        "atlas_physlite_file",
+        "atlas_physlite_entry",
+        "cms_nano_file",
+        "cms_nano_entry",
+    ]
+    assert manifest["seed"].type == pa.int64() and manifest["event_number"].type == pa.int64()
+    assert manifest["paired"].type == pa.bool_()
+    assert manifest["cms_nano_entry"].type == pa.int64()
+    assert manifest["event_number"].to_pylist() == [1, 2, 3]
+    assert manifest["paired"].to_pylist() == [True, True, True]
+    assert manifest["hepmc3_entry"].to_pylist() == [0, 1, 2]
+    assert manifest["atlas_physlite_entry"].to_pylist() == [1, 2, 0]
+    assert manifest["cms_nano_entry"].to_pylist() == [2, 0, 1]
+    assert manifest["atlas_physlite_file"].to_pylist() == ["atlas_physlite/seed5.parquet"] * 3
+
+
+def test_key_missing_from_one_source_is_reported_and_not_paired(tmp_path):
+    _write_source(tmp_path, "hepmc3", 5, [1, 2, 3])
+    _write_source(tmp_path, "atlas_physlite", 5, [1, 2, 3])
+    _write_source(tmp_path, "cms_nano", 5, [1, 3])
+
+    manifest, report = build_manifest(tmp_path, SOURCES)
+
+    assert not report.ok
+    assert report.n_paired == 2
+    assert report.n_events == {"hepmc3": 3, "atlas_physlite": 3, "cms_nano": 2}
+    assert report.missing == {"hepmc3": [], "atlas_physlite": [], "cms_nano": [(5, 2)]}
+    row = _rows(manifest)[(5, 2)]
+    assert row["paired"] is False
+    assert row["cms_nano_entry"] == -1
+    assert row["cms_nano_file"] is None
+    assert row["hepmc3_entry"] == 1
+
+
+def test_key_missing_from_every_other_source_is_reported_for_each(tmp_path):
+    _write_source(tmp_path, "hepmc3", 5, [1])
+    _write_source(tmp_path, "atlas_physlite", 5, [1, 2])
+    _write_source(tmp_path, "cms_nano", 5, [1])
+
+    _, report = build_manifest(tmp_path, SOURCES)
+
+    assert report.missing == {"hepmc3": [(5, 2)], "atlas_physlite": [], "cms_nano": [(5, 2)]}
+
+
+def test_duplicate_key_is_reported_once_and_not_paired(tmp_path):
+    _write_source(tmp_path, "hepmc3", 5, [1, 2])
+    _write_source(tmp_path, "atlas_physlite", 5, [2, 1, 2, 2])
+    _write_source(tmp_path, "cms_nano", 5, [1, 2])
+
+    manifest, report = build_manifest(tmp_path, SOURCES)
+
+    assert not report.ok
+    assert report.n_paired == 1
+    assert report.n_events["atlas_physlite"] == 4  # rows, counting each repeat
+    assert report.duplicates == {"hepmc3": [], "atlas_physlite": [(5, 2)], "cms_nano": []}
+    assert manifest.num_rows == 2  # one row per key
+    row = _rows(manifest)[(5, 2)]
+    assert row["paired"] is False
+    assert row["atlas_physlite_entry"] == 0  # the first of the repeated rows
+    assert _rows(manifest)[(5, 1)]["paired"] is True
+
+
+def test_same_event_number_in_two_seeds_are_different_keys(tmp_path):
+    _write_all_sources(tmp_path, 1, [1, 2])
+    _write_all_sources(tmp_path, 2, [1, 2])
+
+    manifest, report = build_manifest(tmp_path, SOURCES)
+
+    assert report.ok
+    assert report.n_paired == 4
+    assert manifest["seed"].to_pylist() == [1, 1, 2, 2]
+    assert manifest["event_number"].to_pylist() == [1, 2, 1, 2]
+    assert manifest["cms_nano_file"].to_pylist() == ["cms_nano/seed1.parquet"] * 2 + ["cms_nano/seed2.parquet"] * 2
+
+
+def test_event_number_present_only_in_another_seed_is_still_missing(tmp_path):
+    _write_all_sources(tmp_path, 1, [1, 2])
+    _write_source(tmp_path, "hepmc3", 2, [2])  # joining on event_number alone would pair this one
+    _write_source(tmp_path, "atlas_physlite", 2, [2])
+
+    _, report = build_manifest(tmp_path, SOURCES)
+
+    assert report.missing["cms_nano"] == [(2, 2)]
+    assert report.n_paired == 2
+
+
+def test_source_without_files_is_missing_every_key(tmp_path):
+    _write_source(tmp_path, "hepmc3", 5, [1])
+    _write_source(tmp_path, "atlas_physlite", 5, [1])
+
+    _, report = build_manifest(tmp_path, SOURCES)
+
+    assert report.n_events["cms_nano"] == 0
+    assert report.missing["cms_nano"] == [(5, 1)]
+    assert not report.ok
+
+
+def test_no_events_at_all_is_not_ok(tmp_path):
+    manifest, report = build_manifest(tmp_path, SOURCES)
+    assert manifest.num_rows == 0
+    assert not report.ok
+
+
+def test_write_manifest_is_deterministic_and_writes_both_files(tmp_path):
+    _write_source(tmp_path, "hepmc3", 5, [2, 1])
+    _write_source(tmp_path, "atlas_physlite", 5, [1, 2])
+    _write_source(tmp_path, "cms_nano", 5, [1])
+
+    manifest, report = build_manifest(tmp_path, SOURCES)
+    write_manifest(tmp_path, manifest, report)
+    first_manifest = (tmp_path / "manifest.parquet").read_bytes()
+    first_report = (tmp_path / "pairing_report.json").read_bytes()
+    write_manifest(tmp_path, manifest, report)
+
+    assert (tmp_path / "manifest.parquet").read_bytes() == first_manifest
+    assert (tmp_path / "pairing_report.json").read_bytes() == first_report
+    assert pq.read_table(tmp_path / "manifest.parquet").equals(manifest)
+    document = json.loads(first_report)
+    assert document["ok"] is False
+    assert document["n_paired"] == 1
+    assert document["missing"]["cms_nano"] == [[5, 2]]
+
+
+def _sample_directory(out: Path) -> Path:
+    return out / load_sample(SAMPLE_NAME).name
+
+
+def test_cli_exits_zero_and_prints_the_counts_when_all_is_paired(tmp_path, capsys):
+    _write_all_sources(_sample_directory(tmp_path), 5, [1, 2])
+
+    assert main(["pair", SAMPLE_NAME, "--out", str(tmp_path)]) == 0
+
+    stderr = capsys.readouterr().err
+    assert "2 of 2 events paired" in stderr
+    assert "hepmc3: 2 events, 0 keys missing, 0 duplicated" in stderr
+    assert (_sample_directory(tmp_path) / "manifest.parquet").is_file()
+    assert (_sample_directory(tmp_path) / "pairing_report.json").is_file()
+
+
+def test_cli_exits_non_zero_and_prints_a_missing_key(tmp_path, capsys):
+    sample_directory = _sample_directory(tmp_path)
+    _write_source(sample_directory, "hepmc3", 5, [1, 2])
+    _write_source(sample_directory, "atlas_physlite", 5, [1, 2])
+    _write_source(sample_directory, "cms_nano", 5, [1])
+
+    status = main(["pair", SAMPLE_NAME, "--out", str(tmp_path)])
+
+    assert status != 0
+    stderr = capsys.readouterr().err
+    assert "1 of 2 events paired" in stderr
+    assert "cms_nano: 1 events, 1 keys missing, 0 duplicated" in stderr
+    assert "(5, 2)" in stderr
+    assert (sample_directory / "pairing_report.json").is_file()  # written even though the join failed
+
+
+def test_cli_exits_non_zero_and_prints_a_duplicate_key(tmp_path, capsys):
+    sample_directory = _sample_directory(tmp_path)
+    _write_source(sample_directory, "hepmc3", 5, [1, 2])
+    _write_source(sample_directory, "atlas_physlite", 5, [1, 2, 2])
+    _write_source(sample_directory, "cms_nano", 5, [1, 2])
+
+    assert main(["pair", SAMPLE_NAME, "--out", str(tmp_path)]) != 0
+    stderr = capsys.readouterr().err
+    assert "atlas_physlite: 3 events, 0 keys missing, 1 duplicated" in stderr
+    assert "duplicated (first 1 of 1): (5, 2)" in stderr
+
+
+def test_cli_prints_only_the_first_20_problem_keys(tmp_path, capsys):
+    sample_directory = _sample_directory(tmp_path)
+    _write_source(sample_directory, "hepmc3", 5, list(range(1, 26)))
+    _write_source(sample_directory, "atlas_physlite", 5, list(range(1, 26)))
+    _write_source(sample_directory, "cms_nano", 5, [1000])
+
+    assert main(["pair", SAMPLE_NAME, "--out", str(tmp_path)]) != 0
+
+    stderr = capsys.readouterr().err
+    assert "first 20 of 25" in stderr
+    assert "(5, 20)" in stderr
+    assert "(5, 21)" not in stderr

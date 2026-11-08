@@ -1,0 +1,121 @@
+"""Sample configs, seed discovery and the PROVENANCE reader."""
+
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from colviews import samples
+from colviews.samples import SampleConfig, find_seeds, load_sample, read_generation_commit
+
+SAMPLE_NAME = "prod100k_v1_ttbar_13TeV"
+TEST_SEED = 1001341
+# The commit in the test seed's PROVENANCE file, read by eye.
+TEST_SEED_COMMIT = "5823182a99ef6e00de611e7da8273e0ab038fc5a"
+
+GOOD_CONFIG = """
+name: {name}
+sample: ttbar_13TeV
+production: prod100k_v1
+seed_directory: "seed{{seed}}"
+provenance_file: PROVENANCE
+sources:
+  hepmc3: gen/events.hepmc3.gz
+"""
+
+
+@pytest.fixture()
+def config() -> SampleConfig:
+    return load_sample(SAMPLE_NAME)
+
+
+def _install_config(monkeypatch: pytest.MonkeyPatch, directory: Path, file_name: str, text: str) -> None:
+    """Make `load_sample` read `text` as the packaged samples/<file_name>.yaml."""
+    (directory / "samples").mkdir()
+    (directory / "samples" / f"{file_name}.yaml").write_text(text, encoding="utf-8")
+    monkeypatch.setattr(samples.resources, "files", lambda package: directory)
+
+
+def test_packaged_sample_has_the_three_source_files(config):
+    assert config == SampleConfig(
+        name=SAMPLE_NAME,
+        sample="ttbar_13TeV",
+        production="prod100k_v1",
+        seed_directory="seed{seed}",
+        provenance_file="PROVENANCE",
+        sources={
+            "hepmc3": "gen/events.hepmc3.gz",
+            "atlas_physlite": "atlas/DAOD_PHYSLITE.out.pool.root",
+            "cms_nano": "cms/step6_nano.root",
+        },
+    )
+
+
+def test_unknown_sample_raises():
+    with pytest.raises(FileNotFoundError):
+        load_sample("no_such_sample")
+
+
+def test_config_is_accepted_when_it_names_its_own_file(monkeypatch, tmp_path):
+    _install_config(monkeypatch, tmp_path, "my_sample", GOOD_CONFIG.format(name="my_sample"))
+    assert load_sample("my_sample").name == "my_sample"
+
+
+def test_name_must_equal_the_file_name(monkeypatch, tmp_path):
+    _install_config(monkeypatch, tmp_path, "my_sample", GOOD_CONFIG.format(name="another_name"))
+    with pytest.raises(ValueError, match="must equal the file name"):
+        load_sample("my_sample")
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        (GOOD_CONFIG.format(name="my_sample") + "typo: 1\n", "expected exactly the keys"),
+        (GOOD_CONFIG.format(name="my_sample").replace("production: prod100k_v1\n", ""), "expected exactly the keys"),
+        (GOOD_CONFIG.format(name="my_sample").replace('"seed{seed}"', "seeds"), "lacks"),
+        (GOOD_CONFIG.format(name="my_sample").replace("  hepmc3: gen/events.hepmc3.gz\n", "  {}\n"), "sources must"),
+        (GOOD_CONFIG.format(name="my_sample").replace("gen/events.hepmc3.gz", "[1, 2]"), "sources must"),
+    ],
+)
+def test_malformed_config_raises(monkeypatch, tmp_path, text, message):
+    _install_config(monkeypatch, tmp_path, "my_sample", text)
+    with pytest.raises(ValueError, match=message):
+        load_sample("my_sample")
+
+
+def test_find_seeds_on_the_test_data(testdata, config):
+    assert find_seeds(testdata.parent, config) == [TEST_SEED]
+
+
+def test_find_seeds_returns_integer_seeds_sorted_numerically(tmp_path, config):
+    for name in ("seed10", "seed2", "seed1001341"):
+        (tmp_path / name).mkdir()
+    (tmp_path / "seed7").write_text("a file, not a seed directory")
+    (tmp_path / "seedling").mkdir()
+    assert find_seeds(tmp_path, config) == [2, 10, 1001341]
+
+
+def test_find_seeds_follows_the_config_pattern(tmp_path, config):
+    (tmp_path / "run.5_out").mkdir()
+    (tmp_path / "runX5_out").mkdir()  # the dot of the pattern is a literal dot
+    (tmp_path / "seed8").mkdir()
+    assert find_seeds(tmp_path, replace(config, seed_directory="run.{seed}_out")) == [5]
+
+
+def test_generation_commit_of_the_test_seed(testdata, config):
+    assert read_generation_commit(testdata, config) == TEST_SEED_COMMIT
+
+
+def test_missing_provenance_raises_value_error(tmp_path, config):
+    with pytest.raises(ValueError, match="absent"):
+        read_generation_commit(tmp_path, config)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["date: 2026-11-05T21:31:12Z\nuncommitted:\n", "commit:\nuncommitted:\n", "commit: not a hash\n"],
+)
+def test_provenance_without_a_commit_raises_value_error(tmp_path, config, text):
+    (tmp_path / config.provenance_file).write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match="commit"):
+        read_generation_commit(tmp_path, config)
