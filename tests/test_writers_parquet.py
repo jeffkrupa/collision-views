@@ -1,5 +1,6 @@
 """The Parquet writer, on small synthetic chunks."""
 
+import os
 from collections.abc import Iterator
 
 import awkward as ak
@@ -9,9 +10,11 @@ import pytest
 
 from colviews import __version__
 from colviews.samples import GenerationProvenance, SampleConfig
+from colviews.writers import parquet
 from colviews.writers.parquet import provenance_metadata, read_file_metadata, write_chunks
 
 METADATA = {"colviews.production": "prod100k_v1", "colviews.seed": "7"}
+SCHEMA_MISMATCH = "does not match schema used to create file"
 
 
 def _events(event_numbers: list[int], pts: list[list[float]]) -> ak.Array:
@@ -73,31 +76,10 @@ def test_the_comparison_used_here_detects_a_changed_value():
     assert not ak.array_equal(chunk, chunk, equal_nan=False)  # NaN
 
 
-@pytest.mark.parametrize(
-    "empty_jets",
-    [
-        ak.Array([[], []]),  # awkward has only seen empty lists: unknown element type
-        ak.zip({"pt": ak.Array([[], []]), "raw": ak.zip({"rawPt": ak.Array([[], []])}, depth_limit=2)}, depth_limit=2),
-    ],
-    ids=["no element type", "unknown field types"],
-)
-def test_a_later_chunk_with_every_list_empty_takes_the_schema_of_the_first(tmp_path, empty_jets):
-    path = tmp_path / "events.parquet"
-    full = _events([1, 2], [[10.0], [20.0, 30.0]])
-    all_empty = ak.zip({"event_number": np.array([3, 4], dtype=np.int64), "jet": empty_jets}, depth_limit=1)
-
-    assert write_chunks([full, all_empty], path, METADATA) == 4
-
-    assert pq.ParquetFile(path).num_row_groups == 2
-    written = ak.from_parquet(path)
-    assert written.jet.pt.tolist() == [[10.0], [20.0, 30.0], [], []]
-    assert str(written.jet[3:].type) == "1 * var * {pt: float32, constituent_index: int32, raw: {rawPt: float32}}"
-
-
-def test_schema_comes_from_the_first_chunk_and_a_first_chunk_of_unknown_type_is_rejected(tmp_path):
+def test_a_first_chunk_of_unknown_type_is_rejected(tmp_path):
     path = tmp_path / "events.parquet"
     unknown = ak.zip({"event_number": np.array([1], dtype=np.int64), "jet": ak.Array([[]])}, depth_limit=1)
-    with pytest.raises(ValueError, match="does not match the schema of the first chunk"):
+    with pytest.raises(ValueError, match=SCHEMA_MISMATCH):
         write_chunks([unknown, _events([2], [[1.0]])], path, METADATA)
     assert list(tmp_path.iterdir()) == []
 
@@ -105,8 +87,24 @@ def test_schema_comes_from_the_first_chunk_and_a_first_chunk_of_unknown_type_is_
 def test_a_chunk_with_other_columns_is_rejected(tmp_path):
     path = tmp_path / "events.parquet"
     other = ak.zip({"event_number": np.array([2], dtype=np.int64), "muon": ak.Array([[1.0]])}, depth_limit=1)
-    with pytest.raises(ValueError, match="does not match the schema of the first chunk"):
+    with pytest.raises(ValueError, match=SCHEMA_MISMATCH):
         write_chunks([_events([1], [[1.0]]), other], path, METADATA)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("first_values", "later_values"),
+    [
+        (np.array([1.5], dtype=np.float32), np.array([1e300], dtype=np.float64)),  # a cast would store inf
+        (np.array([True]), np.array([3], dtype=np.int64)),  # a cast would store True
+    ],
+    ids=["float64 after float32", "int64 after bool"],
+)
+def test_a_later_chunk_of_another_type_is_rejected_rather_than_converted(tmp_path, first_values, later_values):
+    path = tmp_path / "events.parquet"
+    chunks = [ak.zip({"value": values}, depth_limit=1) for values in (first_values, later_values)]
+    with pytest.raises(ValueError, match=SCHEMA_MISMATCH):
+        write_chunks(chunks, path, METADATA)
     assert list(tmp_path.iterdir()) == []
 
 
@@ -137,6 +135,51 @@ def test_failed_rewrite_keeps_the_existing_complete_file(tmp_path):
     assert [entry.name for entry in tmp_path.iterdir()] == ["events.parquet"]
 
 
+def test_overlapping_writers_of_one_path_do_not_mix_their_rows(tmp_path):
+    path = tmp_path / "seed7.parquet"
+
+    def chunks_interrupted_by_another_writer() -> Iterator[ak.Array]:
+        yield _events([1], [[1.0]])
+        write_chunks([_events([99], [[9.0]])], path, METADATA)  # a second conversion starts and finishes meanwhile
+        yield _events([2], [[2.0]])
+
+    write_chunks(chunks_interrupted_by_another_writer(), path, METADATA)
+
+    assert ak.from_parquet(path).event_number.tolist() == [1, 2]  # whichever finishes last wins, whole
+    assert [entry.name for entry in tmp_path.iterdir()] == ["seed7.parquet"]
+
+
+def test_temporary_file_is_beside_the_output_and_the_seed_glob_ignores_it(tmp_path):
+    path = tmp_path / "seed7.parquet"
+    present_during_the_write, matched_by_the_glob = [], []
+
+    def chunks() -> Iterator[ak.Array]:
+        yield _events([1], [[1.0]])
+        present_during_the_write.extend(entry.name for entry in tmp_path.iterdir())
+        matched_by_the_glob.extend(tmp_path.glob("seed*.parquet"))
+        yield _events([2], [[2.0]])
+
+    write_chunks(chunks(), path, METADATA)
+
+    assert len(present_during_the_write) == 1 and present_during_the_write[0].endswith(".tmp")
+    assert matched_by_the_glob == []
+
+
+def test_file_is_synced_complete_before_the_rename(tmp_path, monkeypatch):
+    path = tmp_path / "events.parquet"
+    synced = []
+    real_fsync = os.fsync
+
+    def recording_fsync(descriptor: int) -> None:
+        synced.append((os.fstat(descriptor).st_size, path.exists()))
+        real_fsync(descriptor)
+
+    monkeypatch.setattr(parquet.os, "fsync", recording_fsync)
+    write_chunks([_events([1], [[1.0]])], path, METADATA)
+
+    assert synced == [(path.stat().st_size, False)]
+
+
 def test_creates_missing_parent_directories(tmp_path):
     path = tmp_path / "sample" / "hepmc3" / "seed7.parquet"
     write_chunks([_events([1], [[1.0]])], path, METADATA)
@@ -144,7 +187,7 @@ def test_creates_missing_parent_directories(tmp_path):
 
 
 def test_two_writes_are_byte_identical(tmp_path):
-    chunks = [_events([1, 2], [[10.0], [20.0, 30.0]]), _events([3], [[]])]
+    chunks = [_events([1, 2], [[10.0], [20.0, 30.0]]), _events([3], [[1.5]])]
     write_chunks(chunks, tmp_path / "first.parquet", METADATA)
     write_chunks(chunks, tmp_path / "second.parquet", METADATA)
     assert (tmp_path / "first.parquet").read_bytes() == (tmp_path / "second.parquet").read_bytes()

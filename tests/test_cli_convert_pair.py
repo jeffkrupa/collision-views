@@ -213,6 +213,21 @@ def test_a_seed_without_a_directory_raises(testdata, tmp_path):
         _convert(testdata, tmp_path, "--seeds", "999")
 
 
+def test_truncated_hepmc_input_fails_and_leaves_no_output_for_a_rerun_to_skip(testdata, tmp_path):
+    seed_directory = tmp_path / "input" / f"seed{SEED}"
+    (seed_directory / "gen").mkdir(parents=True)
+    shutil.copy(testdata / "PROVENANCE", seed_directory)
+    complete = (testdata / "gen" / "events.hepmc3.gz").read_bytes()
+    (seed_directory / "gen" / "events.hepmc3.gz").write_bytes(complete[: len(complete) // 2])
+    out = tmp_path / "out"
+
+    arguments = ["convert", SAMPLE_NAME, "--input-base", str(seed_directory.parent), "--out", str(out)]
+    with pytest.raises(ValueError, match="truncated or corrupt"):
+        main([*arguments, "--step-size", "10"])  # complete chunks have been written before the end is reached
+
+    assert list((out / SAMPLE_NAME / "hepmc3").iterdir()) == []
+
+
 def test_input_base_without_seeds_exits_non_zero(tmp_path, capsys):
     assert main(["convert", SAMPLE_NAME, "--input-base", str(tmp_path), "--out", str(tmp_path / "out")]) != 0
     assert "no seed directory" in capsys.readouterr().err

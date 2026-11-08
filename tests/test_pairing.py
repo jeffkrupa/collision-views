@@ -1,6 +1,8 @@
 """The manifest and its report, on small synthetic Parquet files holding only what pairing reads."""
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pyarrow as pa
@@ -234,8 +236,64 @@ def test_converted_file_without_provenance_raises_naming_it(tmp_path):
         build_manifest(tmp_path, CONFIG)
 
 
+@pytest.fixture()
+def previously_written(tmp_path: Path) -> tuple:
+    """A sample directory (tmp_path) in which a manifest and report exist; returns what writing them again takes."""
+    _write_all_sources(tmp_path, 5, [1])
+    manifest, report = build_manifest(tmp_path, CONFIG)
+    write_manifest(tmp_path, manifest, report)
+    return manifest, report
+
+
+def test_interrupted_manifest_write_keeps_the_previous_manifest(tmp_path, previously_written, monkeypatch):
+    before = (tmp_path / "manifest.parquet").read_bytes()
+
+    def write_part_then_fail(table: pa.Table, where: Path, **options: object) -> None:
+        Path(where).write_bytes(b"partial")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(pq, "write_table", write_part_then_fail)
+    with pytest.raises(OSError, match="disk full"):
+        write_manifest(tmp_path, *previously_written)
+
+    assert (tmp_path / "manifest.parquet").read_bytes() == before
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_interrupted_report_write_keeps_the_previous_report(tmp_path, previously_written, monkeypatch):
+    before = (tmp_path / "pairing_report.json").read_bytes()
+
+    def write_part_then_fail(self: Path, text: str, encoding: str) -> None:
+        self.write_bytes(text[:5].encode())
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "write_text", write_part_then_fail)
+    with pytest.raises(OSError, match="disk full"):
+        write_manifest(tmp_path, *previously_written)
+
+    assert (tmp_path / "pairing_report.json").read_bytes() == before
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
 def _sample_directory(out: Path) -> Path:
     return out / CONFIG.name
+
+
+def test_python_dash_m_runs_the_cli_and_returns_its_exit_status(tmp_path):
+    sample_directory = _sample_directory(tmp_path)
+    _write_source(sample_directory, "hepmc3", 5, [1, 2])
+    _write_source(sample_directory, "atlas_physlite", 5, [1, 2])
+    _write_source(sample_directory, "cms_nano", 5, [1])
+
+    result = subprocess.run(
+        [sys.executable, "-m", "colviews.cli", "pair", SAMPLE_NAME, "--out", str(tmp_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 1
+    assert "(5, 2)" in result.stderr
 
 
 def test_cli_exits_zero_and_prints_the_counts_when_all_is_paired(tmp_path, capsys):

@@ -13,7 +13,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from colviews.samples import SampleConfig
-from colviews.writers.parquet import manifest_provenance_metadata
+from colviews.writers.parquet import atomic_output, manifest_provenance_metadata
 
 EventKey = tuple[int, int]  # (seed, event_number)
 
@@ -98,8 +98,11 @@ def build_manifest(sample_directory: Path, config: SampleConfig) -> tuple[pa.Tab
 
 
 def write_manifest(sample_directory: Path, manifest: pa.Table, report: PairingReport) -> None:
-    """Write manifest.parquet and pairing_report.json, both byte-identical for identical inputs."""
-    pq.write_table(manifest, sample_directory / "manifest.parquet", compression="zstd")
+    """Write manifest.parquet and pairing_report.json, each through atomic_output, so that a failed or killed write
+    leaves the previous file in place. Both are byte-identical for identical inputs."""
+    with atomic_output(sample_directory / "manifest.parquet") as temporary:
+        pq.write_table(manifest, temporary, compression="zstd")
     document = {**asdict(report), "ok": report.ok}
     text = json.dumps(document, indent=2, sort_keys=True)
-    (sample_directory / "pairing_report.json").write_text(f"{text}\n", encoding="utf-8")
+    with atomic_output(sample_directory / "pairing_report.json") as temporary:
+        temporary.write_text(f"{text}\n", encoding="utf-8")

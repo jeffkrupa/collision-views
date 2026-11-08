@@ -5,9 +5,10 @@ holds the particle-vertex graph that the numpy view lacks. Nothing is read throu
 would be far slower.
 """
 
+import gzip
 from collections.abc import Iterator
 from fnmatch import fnmatch
-from typing import Any
+from typing import Any, BinaryIO
 
 import awkward as ak
 import numpy as np
@@ -17,6 +18,9 @@ from colviews.schema import CollectionSpec, SourceSchema
 
 _ENERGY_TO_GEV = {pyhepmc.Units.GEV: 1.0, pyhepmc.Units.MEV: 1e-3}
 _LENGTH_TO_MM = {pyhepmc.Units.MM: 1.0, pyhepmc.Units.CM: 10.0}
+
+_END_OF_LISTING = b"HepMC::Asciiv3-END_EVENT_LISTING"  # the last line of a complete HepMC3 file
+_TAIL_LENGTH = len(_END_OF_LISTING) + 8  # enough for that line and the newlines after it
 
 # HepMC keeps event attributes as text. They are typed by name, so that the type of a raw column never depends on how
 # one event happened to print a number. Attributes not listed here are float64.
@@ -42,6 +46,35 @@ _STRUCTURED_ATTRIBUTES = {
         ("pdf_id2", int),
     ),
 }
+
+
+class _TailKeepingStream:
+    """The binary stream pyhepmc reads, keeping its last bytes in `tail`: pyhepmc reads it only through readinto1."""
+
+    def __init__(self, stream: BinaryIO) -> None:
+        self._stream = stream
+        self.tail = b""
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
+    def readinto1(self, buffer: Any) -> int:
+        n_read = self._stream.readinto1(buffer)
+        self.tail = (self.tail + bytes(memoryview(buffer)[:n_read]))[-_TAIL_LENGTH:]
+        return n_read
+
+
+def _ended_cleanly(stream: _TailKeepingStream) -> bool:
+    """True if the whole input was read, it ends with the end-of-listing line, and a gzip stream is intact.
+
+    pyhepmc's C++ layer swallows read errors, so otherwise a damaged input just yields fewer events. The tail catches a
+    cut listing, even inside a valid gzip file. The extra read catches what the tail cannot: a gzip stream that lost its
+    trailer or fails its checksum raises EOFError again here, though the text may have arrived complete.
+    """
+    try:
+        return not stream.read(1) and stream.tail.rstrip().endswith(_END_OF_LISTING)
+    except EOFError:
+        return False
 
 
 def _check_units(event: pyhepmc.GenEvent, schema: SourceSchema, path: str) -> None:
@@ -205,28 +238,33 @@ def read_events(path: str, schema: SourceSchema, step_size: int) -> Iterator[ak.
     file.
 
     `path` may be gzip-compressed. Raises ValueError if an event's momentum or length unit differs from the schema, if
-    an event attribute is neither numeric nor ignored by the schema, or if a particle or vertex attribute matches no
-    ignore rule, since those are not stored.
+    an event attribute is neither numeric nor ignored by the schema, if a particle or vertex attribute matches no
+    ignore rule, since those are not stored, or, after the last complete chunk, if the input did not end cleanly
+    (see _ended_cleanly), since a truncated file would otherwise pass for a shorter one.
     """
     collections = {collection.name: collection for collection in schema.collections}
     rows: list[dict[str, Any]] = []
-    with pyhepmc.open(path) as hepmc_file:
-        for entry, event in enumerate(hepmc_file):
-            _check_units(event, schema, path)
-            data = pyhepmc.GenEventData()  # write_data appends, so each event needs a fresh one
-            event.write_data(data)
-            rows.append(
-                {
-                    "event_number": event.event_number,
-                    "entry": entry,
-                    "weight": data.weights[0],
-                    "raw": _event_attributes(data, schema, path),
-                    "particle": _canonical_and_raw(_particle_columns(event, data), collections["particle"], schema),
-                    "vertex": _canonical_and_raw(_vertex_columns(event), collections["vertex"], schema),
-                }
-            )
-            if len(rows) == step_size:
-                yield _build_chunk(rows)
-                rows = []
+    with gzip.open(path, "rb") if path.endswith(".gz") else open(path, "rb") as file:
+        stream = _TailKeepingStream(file)
+        with pyhepmc.open(stream, format="hepmc3") as hepmc_file:
+            for entry, event in enumerate(hepmc_file):
+                _check_units(event, schema, path)
+                data = pyhepmc.GenEventData()  # write_data appends, so each event needs a fresh one
+                event.write_data(data)
+                rows.append(
+                    {
+                        "event_number": event.event_number,
+                        "entry": entry,
+                        "weight": data.weights[0],
+                        "raw": _event_attributes(data, schema, path),
+                        "particle": _canonical_and_raw(_particle_columns(event, data), collections["particle"], schema),
+                        "vertex": _canonical_and_raw(_vertex_columns(event), collections["vertex"], schema),
+                    }
+                )
+                if len(rows) == step_size:
+                    yield _build_chunk(rows)
+                    rows = []
+            if not _ended_cleanly(stream):
+                raise ValueError(f"{path}: truncated or corrupt input, not ending in {_END_OF_LISTING.decode()}")
     if rows:
         yield _build_chunk(rows)

@@ -4,12 +4,14 @@ One output file holds the events of one input file in input entry order (docs/DE
 of the reader. Writing is streaming, so nothing here holds more than one chunk in memory.
 """
 
-from collections.abc import Iterable, Mapping
+import os
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from itertools import chain
 from pathlib import Path
+from uuid import uuid4
 
 import awkward as ak
-import pyarrow as pa
 import pyarrow.parquet as pq
 
 from colviews import __version__
@@ -64,25 +66,31 @@ def manifest_provenance_metadata(config: SampleConfig, converted_files: Iterable
     }
 
 
-def _matching_schema(table: pa.Table, schema: pa.Schema, path: Path) -> pa.Table:
-    """`table` with exactly `schema`, because all row groups of a file share one.
+@contextmanager
+def atomic_output(path: Path) -> Iterator[Path]:
+    """Yield a temporary path beside `path`; if the body succeeds, sync that file to disk and rename it to `path`.
 
-    A list that is empty in every event of a chunk has no element type of its own, and casting gives it that of the
-    first chunk. Raises ValueError naming the file if the chunk cannot be cast, which includes a chunk whose columns
-    differ from the first chunk's.
+    A file at `path` is therefore always complete, and if the body fails, whatever was there stays. The name is unique,
+    so overlapping writers of one path cannot mix their rows, and ends in .tmp, so that the `seed*.parquet` glob of the
+    pairing ignores it. Syncing first means a node crash cannot leave a renamed file without its data, which a rerun
+    would then skip.
     """
+    temporary = path.with_name(f"{path.name}.{uuid4().hex}.tmp")
     try:
-        return table.cast(schema)
-    except (ValueError, pa.ArrowException) as error:
-        raise ValueError(f"{path}: a chunk does not match the schema of the first chunk: {error}") from error
+        yield temporary
+        with temporary.open("rb+") as file:
+            os.fsync(file.fileno())
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def write_chunks(chunks: Iterable[ak.Array], path: Path, metadata: Mapping[str, str]) -> int:
     """Write one Parquet file (zstd), one row group per chunk, and return its row count. Writes to a temporary name and
-    renames, so a file at `path` is always complete.
+    renames (see atomic_output), so a file at `path` is always complete.
 
-    The first chunk defines the file's schema; every later chunk is converted to it (see _matching_schema). Raises
-    ValueError, leaving `path` untouched, if there are no chunks or if a chunk cannot be converted.
+    The first chunk defines the file's schema. Raises ValueError, leaving `path` untouched, if there are no chunks or if
+    a later chunk's schema differs in any way, so that a reader breaking the type rules of docs/DESIGN.md is caught.
     """
     tables = (ak.to_arrow_table(chunk, extensionarray=False) for chunk in chunks)
     first = next(tables, None)
@@ -91,17 +99,13 @@ def write_chunks(chunks: Iterable[ak.Array], path: Path, metadata: Mapping[str, 
     schema = first.schema.with_metadata({**(first.schema.metadata or {}), **metadata})
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f"{path.name}.tmp")
     n_rows = 0
-    try:
+    with atomic_output(path) as temporary:
         # Dictionary encoding is Parquet's default; without it the test seed's files are 3 to 28 % smaller.
         with pq.ParquetWriter(temporary, schema, compression="zstd", use_dictionary=False) as writer:
             for table in chain((first,), tables):
-                writer.write_table(_matching_schema(table, schema, path))
+                writer.write_table(table)
                 n_rows += table.num_rows
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
     return n_rows
 
 
