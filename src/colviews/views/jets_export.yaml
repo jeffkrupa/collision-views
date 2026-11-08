@@ -1,0 +1,60 @@
+# The padded h5 export of the jet view (docs/DECISIONS.md, D18, D20): which fields each side carries. This file holds the
+# experiment knowledge, so that writers/h5.py has none.
+#
+# A dotted name is a path into nested records; in the file its dots become underscores.
+# `nullable` lists features that can legitimately have no value (D14): NaN or null becomes 0, with a companion
+# `<feature>_valid`. A NaN or null anywhere else is an error. At the top of a side it covers the jet and event features.
+# `significances` adds float32 features, value / error or value / sqrt(variance[position]); both must be in the same units.
+# `max_members`: the smallest multiple of 10 truncating no jet of test seed 1001341, plus 50 %, rounded up to a multiple
+# of 10. The largest count seen there is in the comment.
+truth:
+  jet: [pt, eta, phi, mass, hadron_flavour_ghost, hadron_flavour_cone, n_b_hadrons_ghost, n_c_hadrons_ghost]
+  lists:
+    particle: {max_members: 90, features: [delta_eta, delta_phi, log_pt, log_energy, pdg_id]}  # largest 52
+atlas_physlite:
+  jet: [pt, eta, phi, mass, constit_scale_pt, jvt_pass, truth_flavour_ghost, truth_flavour_cone,
+        raw.HadronConeExclTruthLabelID, raw.PartonTruthLabelID,
+        btagging.gn2v00_pb, btagging.gn2v00_pc, btagging.gn2v00_pu, btagging.dl1dv01_pb, btagging.dl1dv01_pc, btagging.dl1dv01_pu]
+  event: [reco_vertex_x, reco_vertex_y, reco_vertex_z, truth_vertex_x, truth_vertex_y, truth_vertex_z, n_vertices, rho, mu]
+  lists:
+    flow_element_charged:
+      max_members: 60  # largest 31
+      features: [delta_eta, delta_phi, log_pt, log_energy, charge, is_constituent, chsg_matched_to_pv, pflow_weight]
+    flow_element_neutral:
+      max_members: 50  # largest 28
+      features: [delta_eta, delta_phi, log_pt, log_energy, is_constituent, cssk_cs_weight, cssk_soft_killer_weight]
+    track:
+      max_members: 80  # largest 46
+      features: [delta_eta, delta_phi, log_pt, charge, q_over_p, d0, z0, chi_squared, number_dof, n_pixel_hits, n_sct_hits,
+                 n_trt_hits, n_innermost_pixel_layer_hits, is_ghost_associated, is_constituent]
+      significances:  # d0, z0 and the raw covariance are all in mm (mm^2): raw keeps ATLAS's native units
+        d0_significance: {value: d0, variance: raw.definingParametersCovMatrixDiag, position: 0}
+        z0_significance: {value: z0, variance: raw.definingParametersCovMatrixDiag, position: 1}
+    topo_cluster:
+      max_members: 60  # largest 31
+      features: [delta_eta, delta_phi, log_pt, log_energy, is_constituent, raw.CENTER_LAMBDA, raw.SECOND_LAMBDA, raw.SECOND_R,
+                 raw.EM_PROBABILITY, raw.ISOLATION]
+cms_nano:
+  jet: [pt, eta, phi, mass, raw_factor, area, n_constituents, jet_id, hadron_flavour, parton_flavour, truth_flavour_ghost,
+        truth_flavour_cone]
+  event: [reco_vertex_x, reco_vertex_y, reco_vertex_z, truth_vertex_x, truth_vertex_y, truth_vertex_z, n_vertices, rho, mu]
+  lists:
+    pf_candidate:
+      max_members: 110  # largest 64
+      # NaN for a candidate with no track details stored (D14): neutrals, and charged ones below 0.5 GeV.
+      nullable: [d0, dz, trk_chi2, d0_significance, dz_significance]
+      features: [delta_eta, delta_phi, log_pt, log_energy, charge, pdg_id, is_constituent, puppi_weight, d0, dz, pv_assoc_quality,
+                 trk_chi2, number_of_hits, number_of_pixel_hits, lost_inner_hits, trk_high_purity]
+      significances:
+        d0_significance: {value: d0, error: d0_err}
+        dz_significance: {value: dz, error: dz_err}
+    track:
+      max_members: 90  # largest 58
+      features: [delta_eta, delta_phi, log_pt, charge, dxy, dz, chi2, ndof, n_valid_hits, n_pixel_hits, high_purity]
+      significances:
+        dxy_significance: {value: dxy, error: dxy_err}
+        dz_significance: {value: dz, error: dz_err}
+    pf_cluster_ecal: {max_members: 60, features: [delta_eta, delta_phi, log_pt, log_energy, layer, depth, size]}  # largest 39
+    pf_cluster_hcal: {max_members: 30, features: [delta_eta, delta_phi, log_pt, log_energy, layer, depth, size]}  # largest 11
+    pf_cluster_hf: {max_members: 50, features: [delta_eta, delta_phi, log_pt, log_energy, layer, depth, size]}  # largest 30
+    pf_cluster_ho: {max_members: 20, features: [delta_eta, delta_phi, log_pt, log_energy, layer, depth, size]}  # largest 6
