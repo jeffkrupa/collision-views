@@ -11,6 +11,7 @@ import numpy as np
 
 # m_persIndex of an ElementLink that points at nothing. It is unsigned 32-bit: compare it before any cast to int32.
 _INVALID_ELEMENT_INDEX = 0xFFFFFFFF
+_INT32 = np.iinfo(np.int32)
 
 
 def _unflatten_like(flat: np.ndarray, jagged: ak.Array) -> ak.Array:
@@ -30,6 +31,7 @@ def resolve_element_links(
     index (int32) counts positions in that container within the same event.
     A link is unresolved, both outputs -1, when its key is 0, its key is not in key_map, its container is not in
     targets, or its index is the invalid value 0xFFFFFFFF.
+    Raises ValueError when the index of a resolved link is any other value outside [0, 2**31 - 1].
     """
     keys = np.asarray(ak.flatten(pers_key, axis=None), dtype=np.int64)  # int64 holds every uint32 unchanged
     element_index = np.asarray(ak.flatten(pers_index, axis=None), dtype=np.int64)
@@ -42,7 +44,11 @@ def resolve_element_links(
 
     index = np.full(len(keys), -1, dtype=np.int32)
     resolved = target_code >= 0
-    index[resolved] = element_index[resolved]
+    resolved_index = element_index[resolved]
+    outside = (resolved_index < 0) | (resolved_index > _INT32.max)
+    if outside.any():
+        raise ValueError(f"resolved element link has index {resolved_index[outside][0]}, outside [0, {_INT32.max}]")
+    index[resolved] = resolved_index
     return _unflatten_like(target_code, pers_key), _unflatten_like(index, pers_key)
 
 
@@ -62,10 +68,11 @@ def index_table_to_lists(parent: ak.Array, child: ak.Array, n_parent: ak.Array) 
     parent, child: var * int, one row per link; parent counts objects of the owning collection, child counts objects of
     the target collection, both within the same event. n_parent: number of owning objects per event.
     Result: per event, per owning object, the child indices in table order. Objects with no row get an empty list.
-    Raises ValueError, naming the event position, when a parent index is negative or >= n_parent.
+    Raises ValueError, naming the event position, when a parent index is negative or >= n_parent, or a child index does
+    not fit int32.
     """
     parent_index = np.asarray(ak.flatten(parent), dtype=np.int64)
-    child_index = np.asarray(ak.flatten(child), dtype=np.int32)
+    child_index = np.asarray(ak.flatten(child), dtype=np.int64)
     n_parent = np.asarray(n_parent, dtype=np.int64)
     event_of_row = np.repeat(np.arange(len(n_parent)), ak.to_numpy(ak.num(parent)))
 
@@ -75,10 +82,15 @@ def index_table_to_lists(parent: ak.Array, child: ak.Array, n_parent: ak.Array) 
         event = event_of_row[row]
         raise ValueError(f"event position {event}: parent index {parent_index[row]} outside [0, {n_parent[event]})")
 
+    too_wide = (child_index < _INT32.min) | (child_index > _INT32.max)
+    if too_wide.any():
+        row = np.argmax(too_wide)
+        raise ValueError(f"event position {event_of_row[row]}: child index {child_index[row]} does not fit int32")
+
     # Number the owning objects across all events, so one stable sort groups the rows by object and keeps table order.
     first_parent_of_event = np.cumsum(n_parent) - n_parent
     global_parent = first_parent_of_event[event_of_row] + parent_index
-    children = child_index[np.argsort(global_parent, kind="stable")]
+    children = child_index[np.argsort(global_parent, kind="stable")].astype(np.int32)
     n_children = np.bincount(global_parent, minlength=n_parent.sum())
     return ak.unflatten(ak.unflatten(children, n_children), n_parent)
 
@@ -90,7 +102,7 @@ def delta_r_match(
 
     eta dimensionless, phi in rad, wrapped into [-pi, pi) when differencing. index (int32) counts target objects,
     -1 when no target lies strictly within max_delta_r; delta_r (float32) is then NaN. Several sources may pick the
-    same target.
+    same target. A target with a NaN coordinate is never picked.
     """
     n_source = ak.to_numpy(ak.num(source_eta))
     index = np.full(n_source.sum(), -1, dtype=np.int32)
@@ -105,6 +117,7 @@ def delta_r_match(
         # Follows `nearest` in multidetector-dataset/scripts/compare_truthmatch.py (commit 5823182).
         d_phi = (s_phi[:, None] - t_phi[None, :] + np.pi) % (2 * np.pi) - np.pi
         distance = np.hypot(s_eta[:, None] - t_eta[None, :], d_phi)
+        distance = np.where(np.isnan(distance), np.inf, distance)  # np.argmin alone would return the first NaN
         nearest = np.argmin(distance, axis=1)
         nearest_delta_r = distance[np.arange(len(s_eta)), nearest]
 

@@ -75,6 +75,21 @@ def test_resolve_hash_above_int32_range_is_not_wrapped():
     assert resolved.tolist() == [[3]]
 
 
+@pytest.mark.parametrize(
+    "index",
+    [typed([[0x80000000]], np.uint32), typed([[0xFFFFFFFE]], np.uint32), typed([[-1]], np.int32)],
+    ids=["above_int32", "just_below_invalid", "signed_minus_one"],
+)
+def test_resolve_valid_key_with_index_outside_int32_raises(index):
+    with pytest.raises(ValueError, match="outside"):
+        resolve_element_links(u32([[TRACK_KEY]]), index, KEY_MAP, TARGETS)
+
+
+def test_resolve_keeps_the_largest_int32_index():
+    _, resolved = resolve_element_links(u32([[TRACK_KEY]]), u32([[2**31 - 1]]), KEY_MAP, TARGETS)
+    assert resolved.tolist() == [[2**31 - 1]]
+
+
 def test_resolve_var_var_record_members():
     links = u32([
         [[{"m_persKey": TRACK_KEY, "m_persIndex": 1}, {"m_persKey": 0, "m_persIndex": INVALID_INDEX}], []],
@@ -198,6 +213,21 @@ def test_index_table_result_is_int32_for_unsigned_inputs():
     assert str(result.type) == "1 * var * var * int32"
 
 
+@pytest.mark.parametrize(
+    "dtype, bad_child",
+    [(np.uint32, 0x80000000), (np.int64, 2**32 + 3), (np.int64, -(2**31) - 1)],
+    ids=["uint32_above_int32", "int64_above_uint32", "int64_below_int32"],
+)
+def test_index_table_child_that_does_not_fit_int32_raises_naming_the_event(dtype, bad_child):
+    with pytest.raises(ValueError, match="event position 1"):
+        index_table_to_lists(ak.Array([[0], [0]]), typed([[1], [bad_child]], dtype), ak.Array([1, 1]))
+
+
+def test_index_table_keeps_children_at_the_int32_limits():
+    child = typed([[2**31 - 1, -(2**31)]], np.int64)
+    assert index_table_to_lists(ak.Array([[0, 0]]), child, ak.Array([1])).tolist() == [[[2**31 - 1, -(2**31)]]]
+
+
 @pytest.mark.parametrize("bad_parent", [-1, 2], ids=["negative", "too_large"])
 def test_index_table_bad_parent_raises_naming_the_event(bad_parent):
     with pytest.raises(ValueError, match="event position 1"):
@@ -256,6 +286,14 @@ def test_delta_r_two_sources_may_share_a_target():
         ak.Array([[0.0, 0.1]]), ak.Array([[0.0, 0.0]]), ak.Array([[0.05, 3.0]]), ak.Array([[0.0, 0.0]]), 0.4,
     )
     assert index.tolist() == [[0, 0]]
+
+
+def test_delta_r_nan_target_does_not_hide_a_valid_one():
+    index, delta_r = delta_r_match(
+        ak.Array([[0.0]]), ak.Array([[0.0]]), ak.Array([[math.nan, 0.1]]), ak.Array([[0.0, 0.0]]), 0.4,
+    )
+    assert index.tolist() == [[1]]
+    assert delta_r[0, 0] == pytest.approx(0.1)
 
 
 def test_delta_r_output_types():
@@ -331,6 +369,12 @@ def test_pdg_match_empty_events():
     )
     assert result.tolist() == [[], [-1], [0]]
     assert str(result.type) == "3 * var * int32"
+
+
+def test_pdg_match_rejects_a_tolerance_list_of_the_wrong_length():
+    one_event = ak.Array([[1.0]])
+    with pytest.raises(ValueError, match="zip"):
+        match_by_pdg_id_and_values(ak.Array([[11]]), [one_event], ak.Array([[11]]), [one_event], [0.1, 0.2])
 
 
 def test_pdg_match_claims_are_per_event():
