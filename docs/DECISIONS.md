@@ -62,6 +62,11 @@ verified facts are ΔR or ratios, which a consistent scale error does not change
 also rejects a link target whose raw container does not belong to the target collection, and one raw branch feeding two
 canonical fields, for the same reason: both produce valid-looking output.
 
+**D13. `pandas==2.2.3` is added to the dependencies, beyond the brief's list.**
+`ak.from_parquet` and `ak.from_arrow` raise `ModuleNotFoundError: pandas` in a plain venv with the pinned versions; writing
+works. awkward needs it to read Parquet at all, and the alternatives are worse (converting Arrow to awkward by hand).
+LCG_110 ships this exact version. Added in T7, the first task that reads Parquet.
+
 ## Corrections to the brief
 
 The brief stays verbatim. Where a check showed one of its statements to be wrong, the correction is recorded here and

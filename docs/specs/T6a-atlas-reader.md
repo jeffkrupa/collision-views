@@ -46,9 +46,9 @@ Canonical names are the choice of this task, in the vocabulary of `docs/DESIGN.m
 - **`track`:** derive `pt`, `eta`, `charge` from `theta`, `qOverP`; canonical `d0`, `z0`, `vz`, hit counts where stored.
 - **`jet`:** kinematics, `constit_scale_pt` (`JetConstitScaleMomentum_pt`), the JVT decision.
 - **`btagging`:** GN2v00 and DL1dv01 pb, pc, pu.
-- **`event`** (`container: EventInfo`): `mu_actual`, `mu_average`, lumi block, ρ from `Kt4EMPFlowEventShape` (Density),
-  and truth MET from `MET_Truth` (term NonInt), plus the soft terms from `MET_Core_AnalysisMET`. The MET and event-shape
-  containers need reader code; keep it small.
+- **`event`** (`container: EventInfo`): the common names of `docs/DESIGN.md` (`mu`, `n_vertices`, `rho`, `reco_vertex_*`,
+  `truth_vertex_*`), plus `mu_average`, lumi block, and the MET terms `met_truth_*` (NonInt term of `MET_Truth`) and
+  `met_soft_trk_*` (`MET_Core_AnalysisMET`). The MET, vertex and event-shape fields need reader code; keep it small.
 - `GlobalNeutralParticleFlowObjectsAuxDyn.N_BAD_CELLS` is filled in only 18 of 100 events and must be listed under `ignore`
   with that reason. Link branches go in `ignore` for now, with the reason "resolved in T6b" when T6b will, and a specific
   reason otherwise. `AnalysisTrigMatch_*` may be ignored, with a reason.
@@ -67,7 +67,7 @@ Verified facts assigned to this task, from `docs/BRIEF.md`:
 - `cssk_*` columns exist, with `cssk_pt` = 0 for removed objects.
 - No charged flow element above 100 GeV.
 - No `AnalysisMuons` below 3 GeV.
-- `mu_actual` takes the values 15.5 and 31.5 for 50 events each, fixed per lumi block.
+- `mu` takes the values 15.5 and 31.5 for 50 events each, fixed per lumi block.
 - `event_number` is exactly 1…100, unique, and not in increasing order in the file.
 - Exactly one `vertexType == 1` vertex per event with a reconstructed primary vertex; report any event without one.
 - Standard deviation of the truth hard-scatter vertex z is 38 mm. Say which container and index gives it.

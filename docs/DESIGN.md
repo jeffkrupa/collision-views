@@ -50,6 +50,19 @@ Readers do not know about seeds, samples or output paths; the conversion step ad
 - **Names:** the experiments' vocabulary in snake_case: `flow_element_charged`, `topo_cluster`, `pf_candidate`, `puppi_weight`, `matched_to_pv`.
 - **Raw:** every numeric branch of a declared collection without a canonical name goes to the nested record `raw`, under its experiment name (D6).
 
+## Event-record names common to the reco sources
+
+So that views need no experiment knowledge, ATLAS and CMS use the same canonical names for these `event` fields:
+
+| Field | ATLAS | CMS |
+|---|---|---|
+| `reco_vertex_x/y/z` [mm] | `PrimaryVertices` with `vertexType == 1` | `PV_x/y/z` |
+| `truth_vertex_x/y/z` [mm] | truth hard-scatter vertex | `GenVtx_x/y/z` |
+| `n_vertices` | `PrimaryVertices` with `vertexType` 1 or 3 | `PV_npvs` |
+| `rho` [GeV] | `Kt4EMPFlowEventShape` Density | `fixedGridRhoFastjetAll` |
+| `mu` | `actualInteractionsPerCrossing` | `Pileup_nTrueInt` |
+| `met_<variant>_pt`, `met_<variant>_phi` | available terms | every MET variant |
+
 ## Links
 
 A link becomes integer columns on the collection that owns it, with -1 for unresolved.
