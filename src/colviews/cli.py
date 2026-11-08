@@ -1,6 +1,7 @@
 """The `colviews` command line: `convert` turns input files into per-source Parquet, `pair` builds the manifest,
 `build truth` writes the common truth jets, `build events` and `build jets` write the event-level and jet-level views,
-`validate` checks a sample's output, and `info` describes one input file."""
+`export jets` writes the padded h5 files of the jet view, `validate` checks a sample's output, and `info` describes one
+input file."""
 
 import argparse
 import sys
@@ -23,6 +24,7 @@ from colviews.truth import build_truth_jets
 from colviews.validate import validate_sample
 from colviews.views.events import EventViewConfig, build_event_view, load_event_view_config
 from colviews.views.jets import JetViewConfig, build_jet_view, load_jet_view_config
+from colviews.writers.h5 import JetExportConfig, load_jet_export_config, write_jet_export
 from colviews.writers.parquet import provenance_metadata, read_file_metadata, write_chunks
 
 _MAX_KEYS_SHOWN = 20  # problem keys printed per list; pairing_report.json has them all
@@ -224,6 +226,58 @@ def _run_build_jets(args: argparse.Namespace) -> int:
     return 0
 
 
+def _export_seed_jets(
+    config: SampleConfig,
+    export_config: JetExportConfig,
+    sample_directory: Path,
+    seed: int,
+    views: dict[str, Path],
+    output: Path,
+) -> None:
+    """Write `output`, the padded h5 file of one seed, from its jet view files (side -> path).
+
+    The file's input_file provenance names those files, relative to the sample directory.
+    """
+    files = sorted(path.relative_to(sample_directory).as_posix() for path in views.values())
+    metadata = provenance_metadata(config, seed, _generation_of_converted_files(list(views.values())), ",".join(files))
+    rows = {side: ak.from_parquet(path) for side, path in views.items()}
+    n_paired = write_jet_export(rows, export_config, output, metadata)
+    _log(f"wrote {output}: {n_paired} paired jets")
+
+
+def _run_export_jets(args: argparse.Namespace) -> int:
+    config = load_sample(args.sample)
+    export_config = load_jet_export_config()
+    sample_directory = args.out / config.name
+    view_directory = sample_directory / "views" / "jets"
+    seeds = sorted(
+        {
+            int(path.stem.removeprefix("seed"))
+            for side in export_config.sides
+            for path in (view_directory / side).glob("seed*.parquet")
+        }
+    )
+    if not seeds:
+        _log(f"{view_directory}: no jet view (seed*.parquet); run `colviews build jets` first")
+        return 1
+
+    to_export = []
+    for seed in seeds:
+        output = sample_directory / "export" / "jets" / f"seed{seed}.h5"
+        if output.exists():
+            _log(f"skipped {output}: already exists")
+            continue
+        views = {side: view_directory / side / f"seed{seed}.parquet" for side in export_config.sides}
+        missing = [str(path) for path in views.values() if not path.exists()]
+        if missing:
+            _log(f"{', '.join(missing)}: no jet view; run `colviews build jets` first")
+            return 1
+        to_export.append((seed, views, output))
+    for seed, views, output in to_export:
+        _export_seed_jets(config, export_config, sample_directory, seed, views, output)
+    return 0
+
+
 def _build_seed_truth(config: SampleConfig, sample_directory: Path, hepmc_file: Path) -> None:
     """Write truth/seed<N>.parquet from one converted HepMC file, unless it already exists.
 
@@ -341,6 +395,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     jets.add_argument("sample", help="sample config name (samples/<name>.yaml)")
     jets.add_argument("--out", type=Path, required=True, help="output directory given to `convert`")
     jets.set_defaults(run=_run_build_jets)
+
+    export = commands.add_parser("export", help="write a training file from a view")
+    export_kinds = export.add_subparsers(required=True)
+    export_jets = export_kinds.add_parser("jets", help="write the padded h5 file of the jet view, one per seed")
+    export_jets.add_argument("sample", help="sample config name (samples/<name>.yaml)")
+    export_jets.add_argument("--out", type=Path, required=True, help="output directory given to `convert`")
+    export_jets.set_defaults(run=_run_export_jets)
 
     validate = commands.add_parser("validate", help="check a sample's output; exits non-zero naming any problem")
     validate.add_argument("sample", help="sample config name (samples/<name>.yaml)")

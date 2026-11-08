@@ -19,6 +19,7 @@ dependencies = [
     "pandas==2.2.3",
     "fastjet==3.5.2.0",
     "particle==0.26.0",
+    "h5py==3.13.0",
 ]
 
 [project.optional-dependencies]
