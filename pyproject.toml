@@ -17,6 +17,8 @@ dependencies = [
     "PyYAML==6.0.2",
     "fsspec-xrootd==0.5.5",
     "pandas==2.2.3",
+    "fastjet==3.5.2.0",
+    "particle==0.26.0",
 ]
 
 [project.optional-dependencies]
