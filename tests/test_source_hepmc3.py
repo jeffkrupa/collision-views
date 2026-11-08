@@ -73,8 +73,8 @@ def test_hard_scatter_vertex_and_event_position_are_at_the_origin(events, hepmc_
     assert positions == {(0.0, 0.0, 0.0, 0.0)}
 
 
-def test_only_the_primary_is_at_the_origin_decay_vertices_are_displaced(events):
-    """Hadron decays carry real flight distances, so "at the origin" cannot mean every vertex."""
+def test_most_vertices_are_at_the_origin_but_not_all(events):
+    """Over 70% are exactly at the origin and over 1000 are beyond 1 mm, so "at the origin" cannot mean every vertex."""
     x, y, z = _flat(events.vertex.x), _flat(events.vertex.y), _flat(events.vertex.z)
     radius = np.sqrt(x**2 + y**2 + z**2)
     assert (radius > 1.0).sum() > 1000
@@ -134,6 +134,7 @@ def test_vertex_indices_reproduce_direct_pyhepmc_access(events, hepmc_path):
             production = ak.to_numpy(read.particle.production_vertex_index)
             end = ak.to_numpy(read.particle.end_vertex_index)
             vertex_ids = ak.to_numpy(read.vertex.raw.id)
+            coordinates = {name: ak.to_numpy(read.vertex[name]) for name in ("x", "y", "z", "t")}
             for position, particle in enumerate(event.particles):
                 links = ((particle.production_vertex, production[position]), (particle.end_vertex, end[position]))
                 for vertex, index in links:
@@ -142,6 +143,8 @@ def test_vertex_indices_reproduce_direct_pyhepmc_access(events, hepmc_path):
                     else:
                         assert index == position_of_id[vertex.id]
                         assert vertex_ids[index] == vertex.id
+                        for name, values in coordinates.items():
+                            assert values[index] == np.float32(getattr(vertex.position, name))
                         checked += 1
     assert checked > 1000
 
@@ -249,16 +252,25 @@ def test_every_attribute_and_numpy_column_is_mapped_raw_or_ignored(events, hepmc
 # A small event written in the test, for what the test seed cannot show.
 
 
-def _write_two_particle_event(path: Path, momentum_unit, length_unit, attributes: dict[str, str] | None = None) -> None:
+def _write_two_particle_event(
+    path: Path,
+    momentum_unit,
+    length_unit,
+    event_attributes: dict[str, str] | None = None,
+    photon_attributes: dict[str, float] | None = None,
+    vertex_attributes: dict[str, float] | None = None,
+) -> None:
     """Write one event with a single vertex: a beam particle going in and a final-state photon coming out."""
     event = pyhepmc.GenEvent(momentum_unit, length_unit)
     vertex = pyhepmc.GenVertex()
+    photon = pyhepmc.GenParticle(pyhepmc.FourVector(0, 1, 0, 1), 22, 1)
     vertex.add_particle_in(pyhepmc.GenParticle(pyhepmc.FourVector(0, 0, 1, 1), 2212, BEAM_STATUS))
-    vertex.add_particle_out(pyhepmc.GenParticle(pyhepmc.FourVector(0, 1, 0, 1), 22, 1))
+    vertex.add_particle_out(photon)
     event.add_vertex(vertex)
-    event.weights = [2.5]
-    for name, value in (attributes or {}).items():
-        event.attributes[name] = value
+    event.weights = [2.5, 9.0]
+    for owner, attributes in ((event, event_attributes), (photon, photon_attributes), (vertex, vertex_attributes)):
+        for name, value in (attributes or {}).items():
+            owner.attributes[name] = value
     with pyhepmc.open(path, "w") as hepmc_file:
         hepmc_file.write(event)
 
@@ -298,7 +310,7 @@ def test_small_event_is_read(tmp_path, schema):
 
 def test_non_numeric_event_attribute_raises_naming_it_unless_ignored(tmp_path, schema):
     path = tmp_path / "text_attribute.hepmc3"
-    _write_two_particle_event(path, pyhepmc.Units.GEV, pyhepmc.Units.MM, attributes={"generator_tune": "Monash"})
+    _write_two_particle_event(path, pyhepmc.Units.GEV, pyhepmc.Units.MM, event_attributes={"generator_tune": "Monash"})
     with pytest.raises(ValueError, match="generator_tune"):
         list(read_events(str(path), schema, step_size=10))
 
@@ -306,3 +318,25 @@ def test_non_numeric_event_attribute_raises_naming_it_unless_ignored(tmp_path, s
     tolerant = dataclasses.replace(schema, ignore=(*schema.ignore, rule))
     [chunk] = list(read_events(str(path), tolerant, step_size=10))
     assert "generator_tune" not in chunk.event.raw.fields
+
+
+@pytest.mark.parametrize("owner", ["photon_attributes", "vertex_attributes"])
+def test_particle_or_vertex_attribute_raises_naming_it_unless_ignored(tmp_path, schema, owner):
+    """docs/DECISIONS.md, D6: these attributes are not stored, so one that no rule matches must not vanish silently."""
+    path = tmp_path / "object_attribute.hepmc3"
+    _write_two_particle_event(path, pyhepmc.Units.GEV, pyhepmc.Units.MM, **{owner: {"theta": 0.5}})
+    with pytest.raises(ValueError, match="theta"):
+        list(read_events(str(path), schema, step_size=10))
+
+    rule = dataclasses.replace(schema.ignore[0], pattern="theta")
+    [chunk] = list(read_events(str(path), dataclasses.replace(schema, ignore=(*schema.ignore, rule)), step_size=10))
+    assert len(chunk) == 1
+
+
+def test_colour_flow_tags_are_skipped_only_through_the_ignore_rule(tmp_path, schema):
+    path = tmp_path / "colour_flow.hepmc3"
+    _write_two_particle_event(path, pyhepmc.Units.GEV, pyhepmc.Units.MM, photon_attributes={"flow1": 101})
+    [chunk] = list(read_events(str(path), schema, step_size=10))
+    assert len(chunk) == 1
+    with pytest.raises(ValueError, match="flow1"):
+        list(read_events(str(path), dataclasses.replace(schema, ignore=()), step_size=10))

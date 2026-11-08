@@ -65,12 +65,20 @@ def _parse_attribute(name: str, text: str) -> int | float | dict[str, int | floa
 def _event_attributes(data: pyhepmc.GenEventData, schema: SourceSchema, path: str) -> dict[str, Any]:
     """Return the event-level attributes as numbers under their HepMC names, without those the schema ignores.
 
-    Raises ValueError naming an attribute that is neither numeric nor ignored.
+    Particle and vertex attributes are not stored, so each of them must match an ignore rule. Raises ValueError naming a
+    particle or vertex attribute that no rule matches, or an event attribute that is neither numeric nor ignored.
     """
+    names = data.attribute_name
+    ignored = {name for name in set(names) if any(fnmatch(name, rule.pattern) for rule in schema.ignore)}
     attributes = {}
-    for owner_id, name, text in zip(data.attribute_id, data.attribute_name, data.attribute_string):
-        if owner_id != 0 or any(fnmatch(name, rule.pattern) for rule in schema.ignore):  # owner 0 is the event itself
+    for owner_id, name, text in zip(data.attribute_id, names, data.attribute_string):
+        if name in ignored:
             continue
+        if owner_id != 0:  # 0 is the event itself, a positive id a particle, a negative id a vertex
+            raise ValueError(
+                f"{path}: attribute {name!r} of HepMC object {owner_id} is not stored; list it under `ignore` in the "
+                "schema"
+            )
         try:
             attributes[name] = _parse_attribute(name, text)
         except ValueError as error:
@@ -196,8 +204,9 @@ def read_events(path: str, schema: SourceSchema, step_size: int) -> Iterator[ak.
     which is not HepMC id order; vertex.raw.id holds the HepMC id. `entry` is the 0-based position of the event in the
     file.
 
-    `path` may be gzip-compressed. Raises ValueError if an event's momentum or length unit differs from the schema, or
-    if an event attribute is neither numeric nor ignored by the schema.
+    `path` may be gzip-compressed. Raises ValueError if an event's momentum or length unit differs from the schema, if
+    an event attribute is neither numeric nor ignored by the schema, or if a particle or vertex attribute matches no
+    ignore rule, since those are not stored.
     """
     collections = {collection.name: collection for collection in schema.collections}
     rows: list[dict[str, Any]] = []

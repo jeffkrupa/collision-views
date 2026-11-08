@@ -31,6 +31,4 @@ collections:
       t: {branch: t, unit: length}  # HepMC stores c*t
 ignore:
   - pattern: "flow[0-9]"
-    reason: >-
-      per-particle QCD colour-flow tags, held as text on about half the particles; no view uses them and decoding them
-      would cost about 15% of the reader's time
+    reason: "per-particle QCD colour-flow tags, held as text on about half the particles; no view uses them"
