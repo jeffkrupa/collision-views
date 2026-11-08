@@ -12,7 +12,7 @@ import numpy as np
 import uproot
 
 from colviews.schema import CollectionSpec, ShallowCopySpec, SourceSchema
-from colviews.sources.uproot_common import _to_canonical, iterate_tree
+from colviews.sources.uproot_common import iterate_tree, to_canonical
 
 _EVENT_SHAPE = "Kt4EMPFlowEventShape"
 _RHO_BRANCH = f"{_EVENT_SHAPE}AuxDyn.Density"
@@ -20,12 +20,23 @@ _RHO_BRANCH = f"{_EVENT_SHAPE}AuxDyn.Density"
 # Canonical MET variant -> (xAOD MissingET container, name of the term inside it).
 _MET_TERMS = {
     "truth": ("MET_Truth", "NonInt"),
+    "truth_int": ("MET_Truth", "Int"),
+    "truth_int_out": ("MET_Truth", "IntOut"),
+    "truth_int_muons": ("MET_Truth", "IntMuons"),
     "soft_clus": ("MET_Core_AnalysisMET", "SoftClusCore"),
     "soft_trk": ("MET_Core_AnalysisMET", "PVSoftTrkCore"),
 }
 
 _PRIMARY_VERTEX = 1  # xAOD::VxType::PriVtx, the reconstructed hard-scatter vertex
 _PILEUP_VERTEX = 3  # xAOD::VxType::PileUp
+_DUMMY_VERTEX = 0  # xAOD::VxType::NoVtx, the placeholder closing PrimaryVertices, a copy of the primary vertex position
+
+_NAN = np.float32(np.nan)
+
+# A fixed output of GN2v00, identical to float32 precision on jets of any pT and eta although both are inputs of the
+# network, so it says nothing about the jet. On the test file: 118 of 862 jets, 99 of them without any ghost track.
+# These are the exact float32 values of that file; a different GN2 training would need its own.
+_GN2V00_NO_OUTPUT = {"gn2v00_pb": 0.2086804360151291, "gn2v00_pc": 0.06608721613883972, "gn2v00_pu": 0.7252323627471924}
 
 
 def member_branches(all_branches: Sequence[str], container: str | None) -> dict[str, str]:
@@ -117,7 +128,7 @@ def _shallow_copy_columns(
         for field in shallow_copy.fields:
             name = f"{shallow_copy.prefix}_{field.name}"
             branch = _copy_branch(shallow_copy, field.branch)
-            stored = _to_canonical(extra[branch], schema.scale(field.unit)) if branch in extra else None
+            stored = to_canonical(extra[branch], schema.scale(field.unit)) if branch in extra else None
             if field.branch in global_fields:
                 global_values = record[global_fields[field.branch]]
                 columns[name] = global_values if stored is None else _fall_back_to_global(stored, global_values, name)
@@ -150,16 +161,19 @@ def _first_or_nan(values: ak.Array) -> ak.Array:
 def _met_term(
     extra: Mapping[str, ak.Array], container: str, term: str, schema: SourceSchema
 ) -> tuple[ak.Array, ak.Array]:
-    """(pt [GeV], phi [rad]) per event of one term of a MissingET container, from its mpx and mpy.
+    """(pt [GeV], phi [rad]) per event of one term of a MissingET container, selected by name, from its mpx and mpy.
 
-    Raises ValueError if the term is not stored exactly once in every event.
+    A term that is exactly zero (no muon for IntMuons, no neutrino for NonInt) has pt 0 and phi NaN, since a zero
+    vector has no direction (docs/DECISIONS.md, D14). Raises ValueError if the term is not stored exactly once in every
+    event, which includes a term that is missing.
     """
     is_term = extra[_met_branch(container, "name")] == term
     if not ak.all(ak.sum(is_term, axis=1) == 1):
         raise ValueError(f"{container}: term {term!r} is not stored exactly once in every event")
     mpx = ak.flatten(extra[_met_branch(container, "mpx")][is_term])
     mpy = ak.flatten(extra[_met_branch(container, "mpy")][is_term])
-    return _to_canonical(np.hypot(mpx, mpy), schema.scale("energy")), np.arctan2(mpy, mpx)
+    phi = ak.where((mpx == 0) & (mpy == 0), _NAN, np.arctan2(mpy, mpx))
+    return to_canonical(np.hypot(mpx, mpy), schema.scale("energy")), phi
 
 
 def _event_columns(
@@ -175,7 +189,7 @@ def _event_columns(
     hard_scatter = vertex[vertex.vertex_type == _PRIMARY_VERTEX]
     is_counted = (vertex.vertex_type == _PRIMARY_VERTEX) | (vertex.vertex_type == _PILEUP_VERTEX)
     result = {
-        "rho": _to_canonical(extra[_RHO_BRANCH], schema.scale("energy")),
+        "rho": to_canonical(extra[_RHO_BRANCH], schema.scale("energy")),
         "n_vertices": ak.values_astype(ak.sum(is_counted, axis=1), np.int32),
     }
     for coordinate in ("x", "y", "z"):
@@ -187,8 +201,33 @@ def _event_columns(
 
 
 def _with_columns(record: ak.Array, new: Mapping[str, ak.Array], depth_limit: int) -> ak.Array:
-    """The record with columns added. depth_limit: 1 for the event record, 2 for a collection."""
+    """The record with columns added or replaced. depth_limit: 1 for the event record, 2 for a collection."""
     return ak.zip({**{name: record[name] for name in ak.fields(record)}, **new}, depth_limit=depth_limit)
+
+
+def _nan_where(objects: ak.Array, no_value: ak.Array, fields: Sequence[str]) -> ak.Array:
+    """`objects` (var * record) with `fields` set to float32 NaN where `no_value` is true."""
+    return _with_columns(objects, {name: ak.where(no_value, _NAN, objects[name]) for name in fields}, depth_limit=2)
+
+
+def _codes_to_nan(columns: Mapping[str, ak.Array]) -> dict[str, ak.Array]:
+    """The collections in which PHYSLITE stores a code for "no value", with NaN in its place (docs/DECISIONS.md, D14).
+
+    cssk_eta and cssk_phi of a neutral flow element the constituent subtraction removed entirely (CSWeight 0) are stored
+    as 0; one removed only by SoftKiller keeps its direction. x, y, z of the dummy vertex (vertexType 0) copy the
+    primary vertex. gn2v00_* are NaN where they equal the fixed _GN2V00_NO_OUTPUT. `raw` is left as stored.
+    """
+    neutral, vertex, btagging = columns["flow_element_neutral"], columns["vertex"], columns["btagging"]
+    gn2v00_has_no_output = (
+        (btagging.gn2v00_pb == _GN2V00_NO_OUTPUT["gn2v00_pb"])
+        & (btagging.gn2v00_pc == _GN2V00_NO_OUTPUT["gn2v00_pc"])
+        & (btagging.gn2v00_pu == _GN2V00_NO_OUTPUT["gn2v00_pu"])
+    )
+    return {
+        "flow_element_neutral": _nan_where(neutral, neutral.cssk_cs_weight == 0, ("cssk_eta", "cssk_phi")),
+        "vertex": _nan_where(vertex, vertex.vertex_type == _DUMMY_VERTEX, ("x", "y", "z")),
+        "btagging": _nan_where(btagging, gn2v00_has_no_output, tuple(_GN2V00_NO_OUTPUT)),
+    }
 
 
 def read_events(path: str, schema: SourceSchema, step_size: int) -> Iterator[ak.Array]:
@@ -196,8 +235,9 @@ def read_events(path: str, schema: SourceSchema, step_size: int) -> Iterator[ak.
 
     Beyond the schema's fields, flow_element_charged has chsg_* and pflow_weight (CHSG pT / Global pT),
     flow_element_neutral has chsg_* and cssk_*, track has pt, eta and charge, and event has the columns of
-    _event_columns. Link columns are added in T6b. Raises ValueError if a shallow copy, MET term or member is malformed
-    (see the functions above).
+    _event_columns. A canonical float with no value is NaN, in place of the file's code (see _codes_to_nan and
+    _met_term; docs/DECISIONS.md, D14). Link columns are added in T6b. Raises ValueError if a shallow copy, MET term or
+    member is malformed (see the functions above).
     """
     with uproot.open(path) as file:
         stored = set(file[schema.tree].keys())
@@ -210,6 +250,7 @@ def read_events(path: str, schema: SourceSchema, step_size: int) -> Iterator[ak.
                 copies = _shallow_copy_columns(columns[collection.name], collection, extra, schema)
                 columns[collection.name] = _with_columns(columns[collection.name], copies, depth_limit=2)
 
+        columns |= _codes_to_nan(columns)
         charged = columns["flow_element_charged"]
         weight = {"pflow_weight": charged.chsg_pt / charged.pt}
         columns["flow_element_charged"] = _with_columns(charged, weight, depth_limit=2)

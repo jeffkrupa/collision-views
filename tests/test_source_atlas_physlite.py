@@ -12,6 +12,7 @@ import uproot
 from colviews.schema import SourceSchema, load_schema, parse_schema
 from colviews.sources.atlas_physlite import (
     _first_or_nan,
+    _met_term,
     _shallow_copy_columns,
     handled_branches,
     member_branches,
@@ -131,7 +132,6 @@ def test_q_over_p_is_in_inverse_gev(events: ak.Array, tree: uproot.TTree) -> Non
 @pytest.mark.parametrize(
     ("collection", "field", "branch"),
     [
-        ("vertex", "z", "PrimaryVerticesAuxDyn.z"),
         ("track", "d0", static("InDetTrackParticles", "d0")),
         ("track", "vz", static("InDetTrackParticles", "vz")),
         ("truth_primary_vertex", "z", "TruthPrimaryVerticesAuxDyn.z"),
@@ -154,6 +154,10 @@ def test_lengths_are_unchanged(events: ak.Array, tree: uproot.TTree, collection:
         (lambda e: e.event.reco_vertex_z, "float32"),
         (lambda e: e.event.truth_vertex_z, "float32"),
         (lambda e: e.event.met_truth_pt, "float32"),
+        (lambda e: e.event.met_truth_phi, "float32"),
+        (lambda e: e.flow_element_neutral.cssk_eta, "float32"),
+        (lambda e: e.vertex.z, "float32"),
+        (lambda e: e.btagging.gn2v00_pb, "float32"),
         (lambda e: e.event.n_vertices, "int32"),
     ],
 )
@@ -208,6 +212,21 @@ def test_objects_removed_by_cssk_have_zero_pt(events: ak.Array) -> None:
     assert ak.all((neutral.cssk_pt == 0) == removed)
     assert ak.all(neutral.cssk_pt[neutral.cssk_cs_weight == 0] == 0)
     assert 0 < ak.mean(removed) < 1
+
+
+def test_cssk_direction_is_nan_only_for_objects_the_constituent_subtraction_removed(
+    events: ak.Array, tree: uproot.TTree
+) -> None:
+    neutral = events.flow_element_neutral
+    removed_by_cs = neutral.cssk_cs_weight == 0
+    stored_eta = raw(tree, "CSSKGNeutralParticleFlowObjectsAuxDyn.eta")
+    stored_phi = raw(tree, "CSSKGNeutralParticleFlowObjectsAuxDyn.phi")
+
+    assert ak.sum(removed_by_cs) == 19322
+    assert ak.all(np.isnan(neutral.cssk_eta) == removed_by_cs)
+    assert ak.all(np.isnan(neutral.cssk_phi) == removed_by_cs)
+    assert ak.all(neutral.cssk_eta[~removed_by_cs] == stored_eta[~removed_by_cs])
+    assert ak.all((stored_eta[removed_by_cs] == 0) & (stored_phi[removed_by_cs] == 0))  # the code that NaN replaces
 
 
 SYNTHETIC_SCHEMA = """\
@@ -305,6 +324,20 @@ def test_shallow_copy_member_without_a_global_counterpart_cannot_fall_back(
 # Physics facts of docs/BRIEF.md
 
 
+def test_gn2v00_scores_are_nan_only_for_its_fixed_no_output_triple(events: ak.Array, tree: uproot.TTree) -> None:
+    btagging = events.btagging
+    stored = {name: raw(tree, f"BTagging_AntiKt4EMPFlowAuxDyn.GN2v00_{name}") for name in ("pb", "pc", "pu")}
+    triples = Counter(zip(*(ak.to_list(ak.flatten(column)) for column in stored.values())))
+    (code, n_jets), (_, n_next) = triples.most_common(2)
+    has_no_output = (stored["pb"] == code[0]) & (stored["pc"] == code[1]) & (stored["pu"] == code[2])
+
+    assert (n_jets, n_next) == (118, 1)
+    for name in ("pb", "pc", "pu"):
+        assert ak.all(np.isnan(btagging[f"gn2v00_{name}"]) == has_no_output)
+        assert ak.all(btagging[f"gn2v00_{name}"][~has_no_output] == stored[name][~has_no_output])
+    assert not ak.any(np.isnan(btagging.dl1dv01_pb))
+
+
 def test_no_charged_flow_element_above_100_gev(events: ak.Array) -> None:
     assert ak.max(events.flow_element_charged.pt) < 100
 
@@ -331,6 +364,20 @@ def test_event_numbers_are_1_to_100_out_of_order(events: ak.Array) -> None:
 
     assert np.array_equal(np.sort(numbers), np.arange(1, 101))
     assert np.any(np.diff(numbers) < 0)
+
+
+def test_positions_of_real_vertices_are_unchanged_and_the_dummy_vertex_has_none(
+    events: ak.Array, tree: uproot.TTree
+) -> None:
+    vertex = events.vertex
+    is_dummy = vertex.vertex_type == 0
+    z = raw(tree, "PrimaryVerticesAuxDyn.z")
+
+    assert ak.sum(is_dummy) == 100
+    assert ak.all(vertex.z[~is_dummy] == z[~is_dummy])
+    assert ak.all(np.isnan(vertex.x[is_dummy]) & np.isnan(vertex.y[is_dummy]) & np.isnan(vertex.z[is_dummy]))
+    # The stored position of the dummy is a copy of the primary vertex, so it is no measurement.
+    assert ak.all(ak.firsts(z[is_dummy]) == ak.firsts(z[vertex.vertex_type == 1]))
 
 
 def test_exactly_one_primary_vertex_in_every_event(events: ak.Array) -> None:
@@ -383,6 +430,9 @@ def test_rho_is_the_event_shape_density_in_gev(events: ak.Array, tree: uproot.TT
     ("variant", "container", "term"),
     [
         ("truth", "MET_Truth", "NonInt"),
+        ("truth_int", "MET_Truth", "Int"),
+        ("truth_int_out", "MET_Truth", "IntOut"),
+        ("truth_int_muons", "MET_Truth", "IntMuons"),
         ("soft_clus", "MET_Core_AnalysisMET", "SoftClusCore"),
         ("soft_trk", "MET_Core_AnalysisMET", "PVSoftTrkCore"),
     ],
@@ -395,8 +445,49 @@ def test_met_term_pt_and_phi_against_the_raw_members(
     x = np.array([row[position] for row, position in zip(mpx, positions)], dtype=np.float64)
     y = np.array([row[position] for row, position in zip(mpy, positions)], dtype=np.float64)
 
+    is_zero = (x == 0) & (y == 0)
+    expected_phi = np.where(is_zero, np.nan, np.arctan2(y, x))
+
     assert_close_numpy(ak.to_numpy(events.event[f"met_{variant}_pt"]), np.hypot(x, y) * 1e-3)
-    assert np.allclose(ak.to_numpy(events.event[f"met_{variant}_phi"]), np.arctan2(y, x), rtol=0, atol=1e-6)
+    assert np.allclose(ak.to_numpy(events.event[f"met_{variant}_phi"]), expected_phi, rtol=0, atol=1e-6, equal_nan=True)
+
+
+@pytest.mark.parametrize(("variant", "n_zero"), [("truth", 8), ("truth_int_muons", 56)])
+def test_a_met_term_that_is_exactly_zero_has_no_direction(events: ak.Array, variant: str, n_zero: int) -> None:
+    pt, phi = ak.to_numpy(events.event[f"met_{variant}_pt"]), ak.to_numpy(events.event[f"met_{variant}_phi"])
+
+    assert np.isnan(phi).sum() == n_zero
+    assert np.array_equal(np.isnan(phi), pt == 0)
+
+
+def met_extra(names: list[list[str]], mpx: list[list[float]], mpy: list[list[float]]) -> dict[str, ak.Array]:
+    """The raw members of a synthetic MET_Truth, in MeV."""
+    return {
+        "MET_TruthAuxDyn.name": ak.Array(names),
+        "MET_TruthAuxDyn.mpx": ak.values_astype(ak.Array(mpx), np.float32),
+        "MET_TruthAuxDyn.mpy": ak.values_astype(ak.Array(mpy), np.float32),
+    }
+
+
+def test_met_term_is_selected_by_name_not_by_position(schema: SourceSchema) -> None:
+    extra = met_extra(
+        [["NonInt", "Int"], ["Int", "NonInt"]],
+        [[3000.0, 1000.0], [1000.0, 0.0]],
+        [[4000.0, 1000.0], [1000.0, 5000.0]],
+    )
+
+    pt, phi = _met_term(extra, "MET_Truth", "NonInt", schema)
+
+    assert ak.to_list(pt) == pytest.approx([5.0, 5.0], rel=1e-6)
+    assert ak.to_list(phi) == pytest.approx([np.arctan2(4.0, 3.0), np.pi / 2], rel=1e-6)
+
+
+@pytest.mark.parametrize("names", [["Int", "IntOut"], ["NonInt", "NonInt"]])
+def test_a_term_not_stored_exactly_once_raises_naming_it(schema: SourceSchema, names: list[str]) -> None:
+    extra = met_extra([["NonInt", "Int"], names], [[1.0, 2.0], [3.0, 4.0]], [[1.0, 2.0], [3.0, 4.0]])
+
+    with pytest.raises(ValueError, match="NonInt"):
+        _met_term(extra, "MET_Truth", "NonInt", schema)
 
 
 def test_geant4_secondaries_lie_above_barcode_200000(events: ak.Array) -> None:
@@ -451,6 +542,6 @@ def test_chunks_concatenate_to_the_same_arrays_as_one_big_step(
     chunked = ak.concatenate(pieces)
 
     assert [len(piece) for piece in pieces] == [37, 37, 26]
-    assert ak.array_equal(chunked, events)
+    assert ak.array_equal(chunked, events, equal_nan=True)
     assert ak.type(chunked) == ak.type(events)
     assert ak.to_list(chunked.entry) == list(range(100))

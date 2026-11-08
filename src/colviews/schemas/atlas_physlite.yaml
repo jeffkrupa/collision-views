@@ -1,6 +1,9 @@
 # ATLAS mc20a DAOD_PHYSLITE. Members are <C>Aux.<v> (static) or <C>AuxDyn.<v> (dynamic); ElementLinks are resolved in T6b.
 # sources/atlas_physlite.py derives the columns that are not one branch of one container: track pt/eta/charge,
 # pflow_weight, and on `event` rho, n_vertices, reco_vertex_*, truth_vertex_* and met_<variant>_pt/_phi.
+#
+# A canonical float with no value is NaN (docs/DECISIONS.md, D14). The file stores a code for those, read_events replaces
+# the code, and the fields concerned are marked below. `raw` is left as stored.
 source: atlas_physlite
 tree: CollectionTree
 event_number: EventInfoAuxDyn.eventNumber
@@ -49,6 +52,7 @@ collections:
           phi: {branch: phi, unit: none}
           mass: {branch: m, unit: energy}
       cssk:  # after constituent subtraction and SoftKiller; removed objects have pt 0
+        # eta and phi are NaN for objects the constituent subtraction removed (CSWeight 0; file: 0)
         container: CSSKGNeutralParticleFlowObjects
         fields:
           pt: {branch: pt, unit: energy}
@@ -103,6 +107,7 @@ collections:
   btagging:
     container: BTagging_AntiKt4EMPFlow
     fields:
+      # gn2v00_* are NaN where the network gave its one fixed output (118 of 862 jets in the test file)
       gn2v00_pb: {branch: GN2v00_pb, unit: none}
       gn2v00_pc: {branch: GN2v00_pc, unit: none}
       gn2v00_pu: {branch: GN2v00_pu, unit: none}
@@ -113,6 +118,7 @@ collections:
   vertex:
     container: PrimaryVertices
     fields:
+      # x, y, z are NaN for the dummy vertex, vertexType 0 (file: a copy of the primary vertex position)
       x: {branch: x, unit: length}
       y: {branch: y, unit: length}
       z: {branch: z, unit: length}
@@ -209,8 +215,8 @@ ignore:
   - {pattern: "GlobalNeutralParticleFlowObjectsAuxDyn.N_BAD_CELLS", reason: "filled in only 18 of 100 events, so it is not one entry per object"}
 
   # Other links of the declared collections: not in the T6b link table and used by no view.
-  - {pattern: "GlobalChargedParticleFlowObjectsAux.otherObjectLinks", reason: "only chargedObjectLinks[0] is needed: a charged flow element is its track"}
-  - {pattern: "GlobalNeutralParticleFlowObjectsAux.chargedObjectLinks", reason: "only otherObjectLinks[0] is needed: a neutral flow element is its topo-cluster"}
+  - {pattern: "GlobalChargedParticleFlowObjectsAux.otherObjectLinks", reason: "links to topo-clusters (on 13374 of 27746 charged flow elements in the test file), outside the T6b link table"}
+  - {pattern: "GlobalNeutralParticleFlowObjectsAux.chargedObjectLinks", reason: "empty on all neutral flow elements"}
   - {pattern: "Global*ParticleFlowObjectsAuxDyn.*Links", reason: "flow element to lepton, photon and tau links, outside the T6b link table"}
   - {pattern: "AnalysisLargeRJetsAuxDyn.constituentLinks", reason: "large-R constituents are outside the T6b link table"}
   - {pattern: "AnalysisLargeRJetsAuxDyn.Parent*", reason: "link to the ungroomed parent jet, whose container is not read"}
@@ -247,7 +253,7 @@ ignore:
   - {pattern: "CombinedMuonTrackParticles*", reason: "muon track refits, used by no view"}
   - {pattern: "ExtrapolatedMuonTrackParticles*", reason: "muon track refits, used by no view"}
   - {pattern: "MuonSpectrometerTrackParticles*", reason: "muon track refits, used by no view"}
-  - {pattern: "GSFTrackParticles*", reason: "electron track refits, used by no view"}
+  - {pattern: "GSFTrackParticles*", reason: "provisional, pending the lead's decision on the missing leptons (docs/DECISIONS.md, Q1): the tracks of identified electrons may be needed"}
   - {pattern: "GSFConversionVertices*", reason: "photon conversion vertices, used by no view"}
   - {pattern: "FourLeptonVertices*", reason: "four-lepton vertex fits, used by no view"}
   - {pattern: "egammaClusters*", reason: "electron and photon superclusters, used by no view"}
