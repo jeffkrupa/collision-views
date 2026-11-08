@@ -1,6 +1,7 @@
 """Fixtures shared by all tests."""
 
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -32,5 +33,17 @@ def sample_output(testdata: Path, tmp_path_factory: pytest.TempPathFactory) -> P
         ["pair", SAMPLE_NAME],
         ["build", "events", SAMPLE_NAME],
     ):
+        assert main([*arguments, "--out", str(out)]) == 0
+    return out
+
+
+@pytest.fixture(scope="session")
+def jets_output(sample_output: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A copy of `sample_output` after `build truth` and `build jets`. Copy it before changing it."""
+    from colviews.cli import main  # as in sample_output
+
+    out = tmp_path_factory.mktemp("jets_output")
+    shutil.copytree(sample_output / SAMPLE_NAME, out / SAMPLE_NAME)
+    for arguments in (["build", "truth", SAMPLE_NAME], ["build", "jets", SAMPLE_NAME]):
         assert main([*arguments, "--out", str(out)]) == 0
     return out

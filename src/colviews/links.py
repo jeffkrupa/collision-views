@@ -95,7 +95,7 @@ def index_table_to_lists(parent: ak.Array, child: ak.Array, n_parent: ak.Array) 
     return ak.unflatten(ak.unflatten(children, n_children), n_parent)
 
 
-def _delta_r_matrix(first_eta: ak.Array, first_phi: ak.Array, second_eta: ak.Array, second_phi: ak.Array) -> np.ndarray:
+def delta_r_matrix(first_eta: ak.Array, first_phi: ak.Array, second_eta: ak.Array, second_phi: ak.Array) -> np.ndarray:
     """delta R (float64) of one event, rows counting `first` objects and columns `second` objects, NaN where a
     coordinate is NaN. eta dimensionless, phi in rad, wrapped into [-pi, pi) when differencing."""
     eta_1, phi_1, eta_2, phi_2 = (
@@ -120,7 +120,7 @@ def delta_r_match(
     delta_r = np.full(n_source.sum(), np.nan, dtype=np.float32)
 
     for event, first_source in enumerate(np.cumsum(n_source) - n_source):
-        distance = _delta_r_matrix(source_eta[event], source_phi[event], target_eta[event], target_phi[event])
+        distance = delta_r_matrix(source_eta[event], source_phi[event], target_eta[event], target_phi[event])
         if distance.size == 0:
             continue
         distance = np.where(np.isnan(distance), np.inf, distance)  # np.argmin alone would return the first NaN
@@ -148,7 +148,7 @@ def one_to_one_delta_r_match(
     index = np.full(n_other.sum(), -1, dtype=np.int32)
 
     for event, first_other in enumerate(np.cumsum(n_other) - n_other):
-        distance = _delta_r_matrix(reference_eta[event], reference_phi[event], other_eta[event], other_phi[event])
+        distance = delta_r_matrix(reference_eta[event], reference_phi[event], other_eta[event], other_phi[event])
         # np.nonzero lists candidates by reference, then other; the stable sort keeps that order for equal delta R.
         reference, other = np.nonzero(distance < max_delta_r)  # a NaN delta R compares False
         closest_first = np.argsort(distance[reference, other], kind="stable")

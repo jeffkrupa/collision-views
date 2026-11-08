@@ -1,0 +1,38 @@
+# The jet-level view (docs/DECISIONS.md, D17, D19, D20): which objects each reconstruction source associates to a jet. This
+# file holds the experiment knowledge, so that views/jets.py has none; a new source needs an entry here only.
+#
+# `records`: one record per jet, taken through a single link. `lists`: object collection -> flag name -> the link whose
+# objects get the flag True. `link: X` is the jet's columns X_index and, if `target` is given, X_target; the code of a
+# target is its position in the source schema's `targets`. `then: C` follows the column C of the object reached, one
+# further hop. Every list also takes the objects within association_delta_r of the jet axis.
+pairing_max_delta_r: 0.3          # D20
+association_delta_r: 0.4          # D17
+unmatched_reco_jet_pt_min: 20.0   # GeV, D20
+truth:
+  source: hepmc3
+  particles: particle
+reco:
+  atlas_physlite:
+    jet: jet
+    records:
+      btagging: {link: btagging}
+    lists:
+      flow_element_charged:
+        is_constituent: {link: constituent, target: flow_element_charged}
+      flow_element_neutral:
+        is_constituent: {link: constituent, target: flow_element_neutral}
+      track:
+        is_ghost_associated: {link: ghost_track}
+        is_constituent: {link: constituent, target: flow_element_charged, then: track_index}
+      topo_cluster:
+        is_constituent: {link: constituent, target: flow_element_neutral, then: topo_cluster_index}
+  cms_nano:
+    jet: jet
+    lists:
+      pf_candidate:
+        is_constituent: {link: constituent}
+      track: {}
+      pf_cluster_ecal: {}
+      pf_cluster_hcal: {}
+      pf_cluster_hf: {}
+      pf_cluster_ho: {}
