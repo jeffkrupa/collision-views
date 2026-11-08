@@ -171,6 +171,7 @@ def test_every_canonical_field_follows_its_declared_unit(
     """Only the no-value fields may hold NaN, and only those are compared on their entries with a value."""
     factors = {"length": CM_TO_MM, "energy": 1.0, None: 1.0}
     may_be_nan = {(collection, field) for collection, _, fields, _ in NO_VALUE_CASES for field in fields}
+    may_be_nan |= {("gen_part", "eta"), ("gen_part", "phi")}
     records = [(events.event, schema.event, "")]
     records += [(events[collection.name], collection, f"{collection.container}_") for collection in schema.collections]
     wrong = []
@@ -192,11 +193,25 @@ def test_no_value_codes_are_nan_on_exactly_the_flagged_objects(
     fields: tuple[str, ...],
     n_no_value: int,
 ) -> None:
-    no_value = to_float64(raw[flag_branch]) < 0
+    stored_flag = to_float64(raw[flag_branch])
+    no_value = stored_flag < 0
     assert no_value.sum() == n_no_value
+    assert np.all(stored_flag[no_value] == -1)  # one code, so NaN loses nothing (docs/DECISIONS.md, D14)
     for field in fields:
         assert np.array_equal(np.isnan(to_float64(events[collection][field])), no_value), field
         assert ak.flatten(events[collection][field]).layout.dtype == np.float32, field
+
+
+def test_gen_part_direction_is_nan_exactly_where_pt_is_zero(events: ak.Array, raw: dict[str, ak.Array]) -> None:
+    """The incoming partons: the stored eta is ROOT's flag for rho = 0, not an eta, and phi is exactly 0."""
+    no_direction = to_float64(raw["GenPart_pt"]) == 0
+    assert no_direction.sum() == 205
+    assert set(to_float64(raw["GenPart_status"])[no_direction]) == {21, 31, 41}
+    assert np.array_equal(np.abs(to_float64(raw["GenPart_eta"])) > 999, no_direction)
+    assert np.all(to_float64(raw["GenPart_phi"])[no_direction] == 0)
+    for field in ("eta", "phi"):
+        assert np.array_equal(np.isnan(to_float64(events.gen_part[field])), no_direction), field
+        assert ak.flatten(events.gen_part[field]).layout.dtype == np.float32, field
 
 
 def test_every_pf_candidate_track_detail_code_marks_the_same_candidates(raw: dict[str, ak.Array]) -> None:

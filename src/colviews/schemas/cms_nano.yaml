@@ -7,8 +7,8 @@
 # Integer indices the file stores directly (Jet_genJetIdx, GenPart_genPartIdxMother, ...) stay in raw under their
 # NanoAOD names. Jet_genJetIdx points past the stored GenJet in some events, so it is not a valid link as it stands.
 #
-# A canonical float with no value is NaN (docs/DECISIONS.md, D14). The file codes those as -1 or -9, read_events
-# replaces the code, and the fields concerned are marked below. `raw` is left as stored.
+# A canonical float with no value is NaN (docs/DECISIONS.md, D14). The file stores a code there, usually -1 or -9;
+# read_events replaces it, and the fields concerned are marked below. `raw` is left as stored.
 source: cms_nano
 tree: Events
 event_number: event
@@ -180,6 +180,8 @@ collections:
     container: GenPart
     fields:
       pt: {branch: pt, unit: energy}
+      # eta and phi are NaN where pt == 0, the incoming partons, which have no direction. The file stores ROOT's flag
+      # for rho = 0 in eta, beyond 22000 in size, and 0 in phi.
       eta: {branch: eta, unit: none}
       phi: {branch: phi, unit: none}
       mass: {branch: mass, unit: energy}

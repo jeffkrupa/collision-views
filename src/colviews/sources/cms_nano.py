@@ -57,9 +57,8 @@ def _table_columns(link: LinkSpec) -> tuple[str, str]:
     return f"{link.table}_{link.parent}", f"{link.table}_{link.child}"
 
 
-def _no_value_to_nan(objects: ak.Array, flag: str, fields: Sequence[str]) -> ak.Array:
-    """`objects` (var * record) with `fields` set to float32 NaN wherever the field `flag` is negative."""
-    no_value = objects[flag] < 0
+def _no_value_to_nan(objects: ak.Array, no_value: ak.Array, fields: Sequence[str]) -> ak.Array:
+    """`objects` (var * record) with `fields` set to float32 NaN where `no_value` (var * bool, per object) is True."""
     columns = {
         name: ak.where(no_value, _NAN, objects[name]) if name in fields else objects[name] for name in objects.fields
     }
@@ -85,7 +84,8 @@ def read_events(path: str, schema: SourceSchema, step_size: int) -> Iterator[ak.
     A canonical float with no value is NaN, in place of the file's code (docs/DECISIONS.md, D14): pf_candidate d0,
     d0_err, dz, dz_err, trk_pt, trk_eta, trk_phi, trk_p, trk_chi2 and vtx_chi2 where the raw d0Err is negative (no track
     details); low_pt_electron.conv_vtx_radius, fat_jet.msoftdrop and the pf_cluster corrected_energy where the raw value
-    is negative. Integer fields and `raw` keep the file's values.
+    is negative; gen_part eta and phi where pt == 0 (the incoming partons, which have no direction). Integer fields and
+    `raw` keep the file's values.
 
     Raises ValueError, from index_table_to_lists, on a table row whose jet index is outside the event's jets.
     """
@@ -93,7 +93,9 @@ def read_events(path: str, schema: SourceSchema, step_size: int) -> Iterator[ak.
     table_columns = [column for _, link in links for column in _table_columns(link)]
     for events, tables in iterate_tree(path, schema, step_size, member_branches, table_columns):
         for name, (flag, fields) in _NO_VALUE_WHERE_NEGATIVE.items():
-            events[name] = _no_value_to_nan(events[name], flag, fields)
+            events[name] = _no_value_to_nan(events[name], events[name][flag] < 0, fields)
+        # With pt == 0 the stored eta is ROOT's flag for rho = 0, and phi is 0 (docs/DECISIONS.md, D14).
+        events["gen_part"] = _no_value_to_nan(events["gen_part"], events["gen_part"].pt == 0, ("eta", "phi"))
         for name, link in links:
             parent, child = _table_columns(link)
             indices = index_table_to_lists(tables[parent], tables[child], ak.num(events[name]))
