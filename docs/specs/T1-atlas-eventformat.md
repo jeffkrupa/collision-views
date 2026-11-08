@@ -21,8 +21,9 @@ def read_key_map(path: str) -> dict[int, str]:
 ## Facts to use
 
 From `docs/BRIEF.md`: uproot cannot stream the object, but its single basket parses directly. Layout: `vector<string>`
-keys, `vector<string>` class names, `vector<string>` parent names, `vector<uint32>` hashes. Each vector after the first has
-a 6-byte bytecount/version header. Confirm the layout against the file before relying on it.
+keys, `vector<string>` class names, `vector<string>` parent names, `vector<uint32>` hashes. Every vector, including the
+first, has a 6-byte bytecount/version header (`docs/DECISIONS.md`, C1). Confirm the layout against the file before relying
+on it.
 
 Keep the byte parsing in small private helpers. Raise `ValueError` with the file path when the vectors differ in length or
 the buffer is not consumed as expected: a wrong table would silently mis-resolve every link.

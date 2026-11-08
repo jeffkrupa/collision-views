@@ -34,9 +34,10 @@ def iterate_tree(
 def uncovered_branches(
     path: str, schema: SourceSchema, members: MemberLookup, handled: Collection[str] = (),
 ) -> list[str]:
-    """Top-level or leaf branches of the tree that nothing accounts for: not in `handled`, not a member of a declared
-    collection or of the event record, and not matched by an ignore rule. A reader's test asserts this is empty, so
-    that a new production with a new collection fails loudly (docs/DECISIONS.md, D6)."""
+    """Top-level or leaf branches of the tree that nothing accounts for: not in `handled`, not a numeric member of a
+    declared collection or of the event record, and not matched by an ignore rule. A non-numeric member (an ElementLink,
+    say) cannot go to `raw`, so it counts as uncovered until a reader handles it or a rule ignores it. A reader's test
+    asserts this is empty, so that a new production with a new collection fails loudly (docs/DECISIONS.md, D6)."""
 ```
 
 ## Behaviour

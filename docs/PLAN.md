@@ -21,14 +21,15 @@ Waves run in order; tasks inside a wave run in parallel.
 | ID | Wave | Task | Depends on | Status |
 |---|---|---|---|---|
 | T0 | 0 | Scaffold, pins, test-data fixture, YAML schema loader | – | merged (babb586) |
-| T1 | 1 | ATLAS EventFormat key map | T0 | implementing |
-| T2 | 1 | Link-resolution primitives | T0 | implementing |
-| T3 | 1 | Schema-driven ROOT reading (`uproot_common`) | T0 | implementing |
-| T4 | 1 | HepMC3 reader and schema | T0 | implementing |
-| T5 | 2 | CMS NanoAOD schema and reader, CMS facts | T2, T3 | – |
-| T6 | 2 | ATLAS PHYSLITE schema and reader, all listed links, ATLAS facts | T1, T2, T3 | – |
-| T7 | 3 | Parquet writer, sample config, pairing manifest, `convert` / `pair` | T4, T5, T6 | – |
-| T8 | 4 | Event-level view, `build events` / `validate` / `info`, cross-source facts, measurement script | T7 | – |
+| T1 | 1 | ATLAS EventFormat key map | T0 | merged (bdc190c) |
+| T2 | 1 | Link-resolution primitives | T0 | merged |
+| T3 | 1 | Schema-driven ROOT reading (`uproot_common`) | T0 | merged |
+| T4 | 1 | HepMC3 reader and schema | T0 | in review |
+| T5 | 2 | CMS NanoAOD schema and reader, CMS facts | T2, T3 | implementing |
+| T6a | 2 | ATLAS PHYSLITE schema and reader without links, ATLAS facts | T3 | implementing |
+| T6b | 3 | ATLAS links, link facts | T1, T2, T6a | specified |
+| T7 | 4 | Parquet writer, sample config, pairing manifest, `convert` / `pair` | T4, T5, T6b | – |
+| T8 | 5 | Event-level view, `build events` / `validate` / `info`, cross-source facts, measurement script | T7 | – |
 
 Status values: – (not specified), specified, implementing, in review, changes requested, merged (commit).
 

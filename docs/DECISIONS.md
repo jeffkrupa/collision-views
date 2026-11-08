@@ -62,6 +62,31 @@ verified facts are ΔR or ratios, which a consistent scale error does not change
 also rejects a link target whose raw container does not belong to the target collection, and one raw branch feeding two
 canonical fields, for the same reason: both produce valid-looking output.
 
+## Corrections to the brief
+
+The brief stays verbatim. Where a check showed one of its statements to be wrong, the correction is recorded here and
+reported to the lead.
+
+**C1. EventFormat layout: all four vectors have the 6-byte header, including the first.**
+The brief says "each vector after the first". Found by T1 and confirmed independently by its reviewer, who decompressed
+the basket from disk: the header at byte 0 has a bytecount ending exactly at the end of the names vector and version 9,
+like the other three. The 509 entries and all seven hashes are as the brief says.
+
+**C2. Neutral flow element → topo-cluster median ΔR: the brief's 0.0013 is not reproduced by any definition tried.**
+Measured by T2: 0.00074 against `calEta`/`calPhi`; 0.00124 with flow-element pT > 1 GeV; 0.00000 against
+`rawEta`/`rawPhi`, which confirms the link points at the right cluster. Lead's decision (2026-11-08): the test asserts the
+brief's limit, median < 0.01 against `calEta`/`calPhi`, and also 0.00000 against `rawEta`/`rawPhi` as the strict link check.
+
+**C3. CMS Σ constituent pT / jet pT median of 0.96 depends on the definition.**
+Measured by T2: scalar sum over all 770 jets 0.9695; vector sum 0.9638; scalar sum with `Jet_pt` > 20 GeV 0.9635. Lead's
+decision (2026-11-08): the test pins the vector sum over all jets, which is also the quantity that
+`Jet_pt × (1 − rawFactor)` closes against.
+
+**C4. HepMC mean status-1 count per event is 540, not 570.**
+The brief's size table says 570. Measured 539.66 by T4 and confirmed by counting particle lines in the HepMC text
+directly (median 544, range 209–1037). 570 is event 1's count, which the brief also states separately and which holds; no
+other event has it. Lead's decision (2026-11-08): assert 540.
+
 ## Open questions for the lead (full list goes in the M1 report)
 
 **Q1. The low-pT muon fix cannot be reproduced from this production as it stands.**
