@@ -1,0 +1,397 @@
+# CMS NanoAOD of the shared-truth production: standard Run 2 UL branches plus every PF candidate, track and PF cluster.
+#
+# Units were read from each branch's documentation string (branch.title). Lengths are cm in the file and energies GeV.
+# Every length has a canonical field here, so `raw` holds no cm value. Electron_sip3d is titled "in cm" but is a
+# significance, dimensionless: it stays in raw.
+#
+# Integer indices the file stores directly (Jet_genJetIdx, GenPart_genPartIdxMother, ...) stay in raw under their NanoAOD
+# names. Jet_genJetIdx points past the stored GenJet in some events, so it is not a valid link as it stands.
+source: cms_nano
+tree: Events
+event_number: event
+units: {energy: GeV, length: cm}
+
+event:
+  fields:
+    run: {branch: run, unit: none}
+    luminosity_block: {branch: luminosityBlock, unit: none}
+    # Names common to ATLAS and CMS.
+    reco_vertex_x: {branch: PV_x, unit: length}
+    reco_vertex_y: {branch: PV_y, unit: length}
+    reco_vertex_z: {branch: PV_z, unit: length}
+    truth_vertex_x: {branch: GenVtx_x, unit: length}
+    truth_vertex_y: {branch: GenVtx_y, unit: length}
+    truth_vertex_z: {branch: GenVtx_z, unit: length}
+    n_vertices: {branch: PV_npvs, unit: none}
+    rho: {branch: fixedGridRhoFastjetAll, unit: energy}
+    mu: {branch: Pileup_nTrueInt, unit: none}
+    # MET variants, met_<variant>_pt and met_<variant>_phi. Systematic shifts stay in raw.
+    met_pf_pt: {branch: MET_pt, unit: energy}
+    met_pf_phi: {branch: MET_phi, unit: none}
+    met_puppi_pt: {branch: PuppiMET_pt, unit: energy}
+    met_puppi_phi: {branch: PuppiMET_phi, unit: none}
+    met_raw_pf_pt: {branch: RawMET_pt, unit: energy}
+    met_raw_pf_phi: {branch: RawMET_phi, unit: none}
+    met_raw_puppi_pt: {branch: RawPuppiMET_pt, unit: energy}
+    met_raw_puppi_phi: {branch: RawPuppiMET_phi, unit: none}
+    met_calo_pt: {branch: CaloMET_pt, unit: energy}
+    met_calo_phi: {branch: CaloMET_phi, unit: none}
+    met_chs_pt: {branch: ChsMET_pt, unit: energy}
+    met_chs_phi: {branch: ChsMET_phi, unit: none}
+    met_tk_pt: {branch: TkMET_pt, unit: energy}
+    met_tk_phi: {branch: TkMET_phi, unit: none}
+    met_deep_resolution_pt: {branch: DeepMETResolutionTune_pt, unit: energy}
+    met_deep_resolution_phi: {branch: DeepMETResolutionTune_phi, unit: none}
+    met_deep_response_pt: {branch: DeepMETResponseTune_pt, unit: energy}
+    met_deep_response_phi: {branch: DeepMETResponseTune_phi, unit: none}
+    met_gen_pt: {branch: GenMET_pt, unit: energy}
+    met_gen_phi: {branch: GenMET_phi, unit: none}
+    met_fiducial_gen_pt: {branch: MET_fiducialGenPt, unit: energy}
+    met_fiducial_gen_phi: {branch: MET_fiducialGenPhi, unit: none}
+    # CMS-specific.
+    n_good_vertices: {branch: PV_npvsGood, unit: none}
+    rho_central: {branch: fixedGridRhoFastjetCentral, unit: energy}
+    rho_central_calo: {branch: fixedGridRhoFastjetCentralCalo, unit: energy}
+    rho_central_charged_pile_up: {branch: fixedGridRhoFastjetCentralChargedPileUp, unit: energy}
+    rho_central_neutral: {branch: fixedGridRhoFastjetCentralNeutral, unit: energy}
+    n_pileup: {branch: Pileup_nPU, unit: none}
+    gen_weight: {branch: genWeight, unit: none}
+
+collections:
+  pf_candidate:
+    container: PFCands
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: mass, unit: energy}
+      pdg_id: {branch: pdgId, unit: none}
+      charge: {branch: charge, unit: none}
+      puppi_weight: {branch: puppiWeight, unit: none}
+      puppi_weight_no_lep: {branch: puppiWeightNoLep, unit: none}
+      # -1 cm in the file, so -10 mm here, when the candidate has no track details. A negative d0_err or dz_err marks that.
+      d0: {branch: d0, unit: length}
+      d0_err: {branch: d0Err, unit: length}
+      dz: {branch: dz, unit: length}
+      dz_err: {branch: dzErr, unit: length}
+      pv_assoc_quality: {branch: pvAssocQuality, unit: none}
+      # Without track details: trk_pt and trk_p are -1, trk_eta and trk_phi are -9.
+      trk_pt: {branch: trkPt, unit: energy}
+      trk_eta: {branch: trkEta, unit: none}
+      trk_phi: {branch: trkPhi, unit: none}
+      trk_p: {branch: trkP, unit: energy}
+      trk_chi2: {branch: trkChi2, unit: none}
+      vtx_chi2: {branch: vtxChi2, unit: none}
+      trk_algo: {branch: trkAlgo, unit: none}
+      trk_high_purity: {branch: trkHighPurity, unit: none}
+      trk_quality: {branch: trkQuality, unit: none}
+      number_of_hits: {branch: numberOfHits, unit: none}
+      number_of_pixel_hits: {branch: numberOfPixelHits, unit: none}
+      lost_inner_hits: {branch: lostInnerHits, unit: none}
+      lost_outer_hits: {branch: lostOuterHits, unit: none}
+
+  jet:
+    container: Jet
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: mass, unit: energy}
+      raw_factor: {branch: rawFactor, unit: none}
+      area: {branch: area, unit: none}
+      n_constituents: {branch: nConstituents, unit: none}
+      jet_id: {branch: jetId, unit: none}
+      pu_id: {branch: puId, unit: none}
+      hadron_flavour: {branch: hadronFlavour, unit: none}
+      parton_flavour: {branch: partonFlavour, unit: none}
+    links:
+      constituent: {kind: index_table, table: JetPFCands, parent: jetIdx, child: pFCandsIdx, targets: {PFCands: pf_candidate}}
+
+  fat_jet:
+    container: FatJet
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: mass, unit: energy}
+      msoftdrop: {branch: msoftdrop, unit: energy}
+      raw_factor: {branch: rawFactor, unit: none}
+      area: {branch: area, unit: none}
+      n_constituents: {branch: nConstituents, unit: none}
+      jet_id: {branch: jetId, unit: none}
+      hadron_flavour: {branch: hadronFlavour, unit: none}
+
+  sub_jet:
+    container: SubJet
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: mass, unit: energy}
+      raw_factor: {branch: rawFactor, unit: none}
+      hadron_flavour: {branch: hadronFlavour, unit: none}
+
+  gen_jet:
+    container: GenJet
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: mass, unit: energy}
+      hadron_flavour: {branch: hadronFlavour, unit: none}
+      parton_flavour: {branch: partonFlavour, unit: none}
+    links:
+      constituent: {kind: index_table, table: GenJetCands, parent: jetIdx, child: pFCandsIdx, targets: {GenCands: gen_cand}}
+
+  gen_jet_ak8:
+    container: GenJetAK8
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: mass, unit: energy}
+      hadron_flavour: {branch: hadronFlavour, unit: none}
+      parton_flavour: {branch: partonFlavour, unit: none}
+
+  sub_gen_jet_ak8:
+    container: SubGenJetAK8
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: mass, unit: energy}
+
+  gen_cand:
+    container: GenCands
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: mass, unit: energy}
+      pdg_id: {branch: pdgId, unit: none}
+      charge: {branch: charge, unit: none}
+
+  gen_part:
+    container: GenPart
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: mass, unit: energy}
+      pdg_id: {branch: pdgId, unit: none}
+      status: {branch: status, unit: none}
+      status_flags: {branch: statusFlags, unit: none}
+
+  gen_vis_tau:
+    container: GenVisTau
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: mass, unit: energy}
+      charge: {branch: charge, unit: none}
+      status: {branch: status, unit: none}
+
+  gen_dressed_lepton:
+    container: GenDressedLepton
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: mass, unit: energy}
+      pdg_id: {branch: pdgId, unit: none}
+
+  gen_isolated_photon:
+    container: GenIsolatedPhoton
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: mass, unit: energy}
+
+  track:
+    container: Track
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      charge: {branch: charge, unit: none}
+      pt_err: {branch: ptErr, unit: energy}
+      dxy: {branch: dxy, unit: length}
+      dxy_err: {branch: dxyErr, unit: length}
+      dz: {branch: dz, unit: length}
+      dz_err: {branch: dzErr, unit: length}
+      vx: {branch: vx, unit: length}
+      vy: {branch: vy, unit: length}
+      vz: {branch: vz, unit: length}
+      chi2: {branch: chi2, unit: none}
+      ndof: {branch: ndof, unit: none}
+      algo: {branch: algo, unit: none}
+      high_purity: {branch: highPurity, unit: none}
+      quality_mask: {branch: qualityMask, unit: none}
+      n_valid_hits: {branch: nValidHits, unit: none}
+      n_pixel_hits: {branch: nPixelHits, unit: none}
+      n_pixel_layers: {branch: nPixelLayers, unit: none}
+      n_strip_layers: {branch: nStripLayers, unit: none}
+      n_lost_inner_hits: {branch: nLostInnerHits, unit: none}
+
+  iso_track:
+    container: IsoTrack
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      charge: {branch: charge, unit: none}
+      pdg_id: {branch: pdgId, unit: none}
+      dxy: {branch: dxy, unit: length}
+      dz: {branch: dz, unit: length}
+
+  pf_cluster_ecal:
+    container: PFClusterECAL
+    fields: &pf_cluster_fields  # `time` (ns) stays in raw
+      energy: {branch: energy, unit: energy}
+      corrected_energy: {branch: correctedEnergy, unit: energy}  # -1 if not set: always for HCAL
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      x: {branch: x, unit: length}
+      y: {branch: y, unit: length}
+      z: {branch: z, unit: length}
+      layer: {branch: layer, unit: none}
+      depth: {branch: depth, unit: none}  # integer-valued depth segment
+      size: {branch: size, unit: none}
+  pf_cluster_hcal: {container: PFClusterHCAL, fields: *pf_cluster_fields}
+  pf_cluster_hf: {container: PFClusterHF, fields: *pf_cluster_fields}
+  pf_cluster_ho: {container: PFClusterHO, fields: *pf_cluster_fields}
+
+  other_pv:
+    container: OtherPV
+    fields:
+      z: {branch: z, unit: length}
+
+  sv:
+    container: SV
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: mass, unit: energy}
+      charge: {branch: charge, unit: none}
+      x: {branch: x, unit: length}
+      y: {branch: y, unit: length}
+      z: {branch: z, unit: length}
+      dlen: {branch: dlen, unit: length}
+      dlen_sig: {branch: dlenSig, unit: none}
+      dxy: {branch: dxy, unit: length}
+      dxy_sig: {branch: dxySig, unit: none}
+      p_angle: {branch: pAngle, unit: none}
+      chi2: {branch: chi2, unit: none}
+      ndof: {branch: ndof, unit: none}
+      n_tracks: {branch: ntracks, unit: none}
+
+  electron:
+    container: Electron
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: mass, unit: energy}
+      charge: {branch: charge, unit: none}
+      pdg_id: {branch: pdgId, unit: none}
+      dxy: {branch: dxy, unit: length}
+      dxy_err: {branch: dxyErr, unit: length}
+      dz: {branch: dz, unit: length}
+      dz_err: {branch: dzErr, unit: length}
+      ip3d: {branch: ip3d, unit: length}
+
+  low_pt_electron:
+    container: LowPtElectron
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: mass, unit: energy}
+      charge: {branch: charge, unit: none}
+      pdg_id: {branch: pdgId, unit: none}
+      dxy: {branch: dxy, unit: length}
+      dxy_err: {branch: dxyErr, unit: length}
+      dz: {branch: dz, unit: length}
+      dz_err: {branch: dzErr, unit: length}
+      conv_vtx_radius: {branch: convVtxRadius, unit: length}
+
+  muon:
+    container: Muon
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: mass, unit: energy}
+      charge: {branch: charge, unit: none}
+      pdg_id: {branch: pdgId, unit: none}
+      dxy: {branch: dxy, unit: length}
+      dxy_err: {branch: dxyErr, unit: length}
+      dxy_bs: {branch: dxybs, unit: length}
+      dz: {branch: dz, unit: length}
+      dz_err: {branch: dzErr, unit: length}
+      ip3d: {branch: ip3d, unit: length}
+
+  fsr_photon:
+    container: FsrPhoton
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+
+  photon:
+    container: Photon
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: mass, unit: energy}
+      charge: {branch: charge, unit: none}
+      pdg_id: {branch: pdgId, unit: none}
+
+  tau:
+    container: Tau
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: mass, unit: energy}
+      charge: {branch: charge, unit: none}
+      decay_mode: {branch: decayMode, unit: none}
+      dxy: {branch: dxy, unit: length}
+      dz: {branch: dz, unit: length}
+
+  boosted_tau:
+    container: boostedTau
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: mass, unit: energy}
+      charge: {branch: charge, unit: none}
+      decay_mode: {branch: decayMode, unit: none}
+
+  corr_t1_met_jet:
+    container: CorrT1METJet
+    fields:
+      raw_pt: {branch: rawPt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      area: {branch: area, unit: none}
+
+  soft_activity_jet:
+    container: SoftActivityJet
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+
+ignore:
+  - {pattern: "HLT_*", reason: "HLT decisions: with L1_* they are 849 branches no view uses"}
+  - {pattern: "L1_*", reason: "L1 decisions: with HLT_* they are 849 branches no view uses"}
+  - {pattern: "TrigObj_*", reason: "trigger objects, of use only with the trigger decisions no view reads"}
+  - {pattern: "PSWeight", reason: "a dummy parton-shower weight, 1.0 in every event"}
+  - {pattern: "event", reason: "already the top-level event_number"}
+  - {pattern: "JetPFCands_pt", reason: "equal to PFCands_pt of the linked candidate on every row, so pf_candidate.pt holds it"}
