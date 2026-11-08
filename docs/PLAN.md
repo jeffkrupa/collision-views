@@ -25,10 +25,10 @@ Waves run in order; tasks inside a wave run in parallel.
 | T2 | 1 | Link-resolution primitives | T0 | merged |
 | T3 | 1 | Schema-driven ROOT reading (`uproot_common`) | T0 | merged |
 | T4 | 1 | HepMC3 reader and schema | T0 | merged |
-| T5 | 2 | CMS NanoAOD schema and reader, CMS facts | T2, T3 | in review |
+| T5 | 2 | CMS NanoAOD schema and reader, CMS facts | T2, T3 | merged |
 | T6a | 2 | ATLAS PHYSLITE schema and reader without links, ATLAS facts | T3 | merged |
-| T6b | 3 | ATLAS links, link facts | T1, T2, T6a | implementing |
-| T7 | 4 | Parquet writer, sample config, pairing manifest, `convert` / `pair` | T4, T5, T6b | specified |
+| T6b | 3 | ATLAS links, link facts | T1, T2, T6a | merged |
+| T7 | 4 | Parquet writer, sample config, pairing manifest, `convert` / `pair` | T4, T5, T6b | implementing |
 | T8 | 5 | Event-level view, `build events` / `validate` / `info`, cross-source facts, measurement script | T7 | specified |
 
 Status values: – (not specified), specified, implementing, in review, changes requested, merged (commit).

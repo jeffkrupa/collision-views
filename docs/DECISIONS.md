@@ -111,6 +111,11 @@ The brief says about 4 %. Measured by T5 and recomputed from the raw branches: 4
 (`charge != 0`); no definition tried gives 4 %. The "about 15 % exactly 1" part reproduces at 15.28 %. Lead's decision
 (2026-11-08): assert 5 %.
 
+**C6. Overshoot with Global charged pT: p99 is 1.64 over all jets, not 1.73.**
+Measured by T6b: 1.641 over all 862 jets (maximum 3.10), for the Global charged plus CHSG neutral vector sum over
+`JetConstitScaleMomentum_pt`. The brief's 1.73 appears only under a jet pT cut it does not state (1.734 at constit-scale
+pT > 20 GeV, 1.725 at jet pT > 25 GeV). Lead's decision (2026-11-08): the test pins 1.64 with no selection.
+
 ## Open questions for the lead (full list goes in the M1 report)
 
 **Q1. The low-pT muon fix cannot be reproduced from this production as it stands.**
