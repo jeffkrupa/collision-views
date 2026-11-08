@@ -15,6 +15,8 @@ from colviews.sources.atlas_physlite import _link_branches, read_events
 
 INVALID_ELEMENT_INDEX = 0xFFFFFFFF
 BRUTE_FORCE_ENTRIES = 10
+# Common neutral species in TruthParticles: neutrinos, photon, pi0, K0L, K0S, K0, n, Lambda, Sigma0, Xi0.
+NEUTRAL_PDG_IDS = [12, 14, 16, 22, 111, 130, 310, 311, 2112, 3122, 3212, 3322]
 
 JET_CONSTITUENT_TARGETS = {
     "CHSGChargedParticleFlowObjects": "flow_element_charged",
@@ -282,7 +284,7 @@ def test_ghost_tracks_are_resolved_and_near_their_jet(events: ak.Array) -> None:
     assert np.median(distance) < 0.3
 
 
-def test_every_jet_has_a_b_tagging_object_with_probabilities(events: ak.Array) -> None:
+def test_every_jet_has_b_tagging_probabilities_that_follow_its_truth_flavour(events: ak.Array) -> None:
     index = events.jet.btagging_index
     assert flat(index).size == 862
     assert np.all(flat(index) >= 0)
@@ -291,6 +293,12 @@ def test_every_jet_has_a_b_tagging_object_with_probabilities(events: ak.Array) -
     for score in ("gn2v00_pb", "gn2v00_pc", "gn2v00_pu", "dl1dv01_pb", "dl1dv01_pc", "dl1dv01_pu"):
         values = flat(tag[score])
         assert np.all((values >= 0) & (values <= 1)), score
+
+    # Only the right jet's scores separate the flavours: a shifted or reversed index gives about 0.3 for both.
+    pb = flat(tag.gn2v00_pb)
+    flavour = flat(events.jet.raw.HadronConeExclTruthLabelID)
+    assert pb[flavour == 5].mean() > 0.7  # b-jets; measured 0.770
+    assert pb[flavour == 0].mean() < 0.2  # light jets; measured 0.153
 
 
 def test_charged_flow_element_has_the_kinematics_of_its_track(events: ak.Array) -> None:
@@ -312,10 +320,13 @@ def test_neutral_flow_element_lies_on_its_topo_cluster(events: ak.Array) -> None
     # Both are recorded in docs/DECISIONS.md, C2: the calibrated direction is close, the uncalibrated one is the link.
     calibrated = delta_r(flat(flow[resolved].eta), flat(flow[resolved].phi), flat(cluster.eta), flat(cluster.phi))
     assert np.median(calibrated) < 0.01
+    assert calibrated.max() < 0.26  # measured 0.2580
     uncalibrated = delta_r(
         flat(flow[resolved].eta), flat(flow[resolved].phi), flat(cluster.raw.rawEta), flat(cluster.raw.rawPhi)
     )
     assert np.median(uncalibrated) < 5e-6  # 0.00000
+    assert uncalibrated.max() < 0.26  # measured 0.2568
+    assert np.mean(uncalibrated < 1e-5) > 0.87  # measured 0.880
 
 
 def test_track_truth_links_are_unresolved_only_for_key_0_and_resolved_ones_are_near(
@@ -333,22 +344,25 @@ def test_track_truth_links_are_unresolved_only_for_key_0_and_resolved_ones_are_n
     assert ((key == 0) & (element_index == INVALID_ELEMENT_INDEX)).sum() == 23382
 
     resolved = events.track.truth_particle_index >= 0
-    truth_eta, truth_phi = truth_eta_phi(events.truth_particle[events.track.truth_particle_index[resolved]])
+    truth = events.truth_particle[events.track.truth_particle_index[resolved]]
+    truth_eta, truth_phi = truth_eta_phi(truth)
     track = events.track[resolved]
     distance = delta_r(flat(track.eta), flat(track.phi), truth_eta, truth_phi)
     assert np.median(distance) < 0.01
     assert np.quantile(distance, 0.99) < 0.1
+    assert not np.isin(np.abs(flat(truth.pdg_id)), NEUTRAL_PDG_IDS).any()  # a track is left by a charged particle
 
 
-def test_hard_scatter_vertex_tracks_are_resolved_and_near_the_vertex(events: ak.Array) -> None:
+def test_vertex_tracks_are_resolved_and_near_their_vertex(events: ak.Array) -> None:
     hard_scatter = events.vertex[events.vertex.vertex_type == 1]
     assert ak.all(ak.num(hard_scatter) == 1)
-    index = hard_scatter.track_index
-    assert np.all(flat(index) >= 0)
-    assert ak.min(ak.num(index, axis=2)) > 0
+    assert ak.min(ak.num(hard_scatter.track_index, axis=2)) > 0
 
-    tracks = linked(events.track, index)
-    distance = flat(tracks.z0 + tracks.vz - hard_scatter.z)
+    # Hard-scatter and pile-up vertices; the dummy vertex (type 0) has no tracks and no position.
+    vertices = events.vertex[(events.vertex.vertex_type == 1) | (events.vertex.vertex_type == 3)]
+    assert np.all(flat(vertices.track_index) >= 0)
+    tracks = linked(events.track, vertices.track_index)
+    distance = flat(tracks.z0 + tracks.vz - vertices.z)
     assert np.abs(distance).max() < 5  # mm; a track of another vertex would be tens of mm away
 
 
