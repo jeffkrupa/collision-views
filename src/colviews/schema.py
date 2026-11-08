@@ -29,6 +29,9 @@ _LINK_KIND_KEYS = {
     "index_table": ("table", "parent", "child"),
 }
 
+# What a reader emits beside the collections (docs/DESIGN.md), so no collection may use these names.
+_RESERVED_COLLECTION_NAMES = ("event", "entry", "event_number")
+
 
 @dataclass(frozen=True)
 class FieldSpec:
@@ -36,7 +39,7 @@ class FieldSpec:
 
     name: str  # canonical name
     branch: str  # raw branch name, relative to the container
-    unit: str | None  # one of UNIT_KINDS, or None for dimensionless and angular fields
+    unit: str | None  # one of UNIT_KINDS, or None for dimensionless and angular fields (`unit: none` in the YAML)
 
 
 @dataclass(frozen=True)
@@ -162,15 +165,18 @@ def _unit_factor(units: dict[str, Any], kind: str) -> float:
 def _parse_fields(value: object, where: str) -> tuple[FieldSpec, ...]:
     fields = []
     for name, block, path in _named_blocks(value, where):
-        _check_keys(block, path, required=("branch",), optional=("unit",))
+        _check_keys(block, path, required=("branch", "unit"))
         unit = _string(block, "unit", path)
-        if unit is not None and unit not in UNIT_KINDS:
+        if unit != "none" and unit not in UNIT_KINDS:
             raise ValueError(f"{path}.unit: unknown unit kind {unit!r}")
-        fields.append(FieldSpec(name, _string(block, "branch", path), unit))
+        branch = _string(block, "branch", path)
+        if any(field.branch == branch for field in fields):
+            raise ValueError(f"{path}.branch: raw branch {branch!r} is mapped twice in this block")
+        fields.append(FieldSpec(name, branch, None if unit == "none" else unit))
     return tuple(fields)
 
 
-def _parse_link(name: str, block: dict[str, Any], path: str, declared: tuple[str, ...]) -> LinkSpec:
+def _parse_link(name: str, block: dict[str, Any], path: str) -> LinkSpec:
     _check_keys(block, path, required=("kind",), optional=("targets", "branch", "table", "parent", "child"))
     kind = _string(block, "kind", path)
     if kind not in _LINK_KIND_KEYS:
@@ -180,9 +186,10 @@ def _parse_link(name: str, block: dict[str, Any], path: str, declared: tuple[str
     targets = _mapping(block["targets"], f"{path}.targets")
     if not targets:
         raise ValueError(f"{path}: missing required key 'targets': it lists no target")
-    for container, collection in targets.items():
-        if collection not in declared:
-            raise ValueError(f"{path}.targets.{container}: collection {collection!r} is not declared in the schema")
+    if kind == "index_table" and len(targets) > 1:
+        raise ValueError(f"{path}.targets: an index_table link takes exactly one target, got {len(targets)}")
+    for container in targets:
+        _string(targets, container, f"{path}.targets")
 
     return LinkSpec(
         name=name,
@@ -195,8 +202,8 @@ def _parse_link(name: str, block: dict[str, Any], path: str, declared: tuple[str
     )
 
 
-def _check_unique_columns(collection: CollectionSpec, where: str) -> None:
-    """Reject two declarations that would produce the same column on this collection."""
+def _check_column_names(collection: CollectionSpec, where: str) -> None:
+    """Reject a column named `raw`, which holds the unnamed branches, and two declarations producing the same column."""
     columns = [field.name for field in collection.fields]
     for shallow_copy in collection.shallow_copies:
         columns += [f"{shallow_copy.prefix}_{field.name}" for field in shallow_copy.fields]
@@ -204,18 +211,18 @@ def _check_unique_columns(collection: CollectionSpec, where: str) -> None:
         columns.append(f"{link.name}_index")
         if len(link.targets) > 1:
             columns.append(f"{link.name}_target")
+    if "raw" in columns:
+        raise ValueError(f"{where}: reserved name 'raw'")
     for column, count in Counter(columns).items():
         if count > 1:
             raise ValueError(f"{where}: duplicate canonical name {column!r}")
 
 
-def _parse_collection(
-    name: str, block: dict[str, Any], where: str, required: tuple[str, ...], declared: tuple[str, ...]
-) -> CollectionSpec:
+def _parse_collection(name: str, block: dict[str, Any], where: str, required: tuple[str, ...]) -> CollectionSpec:
     _check_keys(block, where, required, optional=("container", "links", "shallow_copies"))
 
     links = tuple(
-        _parse_link(link_name, link_block, path, declared)
+        _parse_link(link_name, link_block, path)
         for link_name, link_block, path in _named_blocks(block.get("links", {}), f"{where}.links")
     )
 
@@ -232,8 +239,29 @@ def _parse_collection(
         links=links,
         shallow_copies=tuple(shallow_copies),
     )
-    _check_unique_columns(collection, where)
+    _check_column_names(collection, where)
     return collection
+
+
+def _check_link_targets(event: CollectionSpec, collections: list[CollectionSpec]) -> None:
+    """Reject a link target naming an undeclared collection, or a raw container that is not that collection's.
+
+    The raw container must be the collection's own or that of one of its shallow copies: a misspelt one would match
+    no link and resolve every index to -1, which is a legal value.
+    """
+    containers = {
+        collection.name: {collection.container, *(shallow_copy.container for shallow_copy in collection.shallow_copies)}
+        for collection in collections
+    }
+    owners = [("event", event), *((f"collections.{collection.name}", collection) for collection in collections)]
+    for owner_path, owner in owners:
+        for link in owner.links:
+            for container, target in link.targets.items():
+                where = f"{owner_path}.links.{link.name}.targets.{container}"
+                if target not in containers:
+                    raise ValueError(f"{where}: collection {target!r} is not declared in the schema")
+                if container not in containers[target]:
+                    raise ValueError(f"{where}: {container!r} is not a container of collection {target!r}")
 
 
 def _parse_ignore(value: object) -> tuple[IgnoreRule, ...]:
@@ -244,7 +272,10 @@ def _parse_ignore(value: object) -> tuple[IgnoreRule, ...]:
         path = f"ignore[{position}]"
         block = _mapping(entry, path)
         _check_keys(block, path, required=("pattern", "reason"))
-        rules.append(IgnoreRule(_string(block, "pattern", path), _string(block, "reason", path)))
+        reason = _string(block, "reason", path)
+        if not reason.strip():
+            raise ValueError(f"{path}.reason: must state why the branches are ignored")
+        rules.append(IgnoreRule(_string(block, "pattern", path), reason))
     return tuple(rules)
 
 
@@ -257,23 +288,35 @@ def _parse_document(document: object) -> SourceSchema:
         optional=("tree", "event_number", "ignore"),
     )
 
+    for key in ("tree", "event_number"):  # required, but null for non-ROOT sources
+        if key not in top:
+            raise ValueError(f"schema: missing required key {key!r}")
+    tree = _string(top, "tree", "schema")
+    event_number = _string(top, "event_number", "schema")
+    if (tree is None) != (event_number is None):
+        raise ValueError(
+            f"schema: 'tree' and 'event_number' must be both null or both set, got {tree!r} and {event_number!r}"
+        )
+
     units = _mapping(top["units"], "units")
     _check_keys(units, "units", required=("energy", "length"))
 
-    collection_blocks = _mapping(top["collections"], "collections")
-    declared = tuple(collection_blocks)
+    event = _parse_collection("event", _mapping(top["event"], "event"), "event", ("fields",))
+    collections = []
+    for name, block, path in _named_blocks(top["collections"], "collections"):
+        if name in _RESERVED_COLLECTION_NAMES:
+            raise ValueError(f"{path}: reserved collection name {name!r}")
+        collections.append(_parse_collection(name, block, path, ("container", "fields")))
+    _check_link_targets(event, collections)
 
     return SourceSchema(
         source=_string(top, "source", "schema"),
-        tree=_string(top, "tree", "schema"),
-        event_number=_string(top, "event_number", "schema"),
+        tree=tree,
+        event_number=event_number,
         energy_to_gev=_unit_factor(units, "energy"),
         length_to_mm=_unit_factor(units, "length"),
-        event=_parse_collection("event", _mapping(top["event"], "event"), "event", ("fields",), declared),
-        collections=tuple(
-            _parse_collection(name, block, path, ("container", "fields"), declared)
-            for name, block, path in _named_blocks(collection_blocks, "collections")
-        ),
+        event=event,
+        collections=tuple(collections),
         ignore=_parse_ignore(top.get("ignore", [])),
     )
 
@@ -281,9 +324,13 @@ def _parse_document(document: object) -> SourceSchema:
 def parse_schema(text: str, origin: str) -> SourceSchema:
     """Parse and validate YAML text. `origin` names it in error messages.
 
-    Raises ValueError naming `origin` and the offending key for: an unknown key at any level, an unknown unit name or
-    unit kind, an unknown link kind, a missing required key, a link target naming an undeclared collection, and two
-    declarations producing the same column on one collection.
+    Raises ValueError naming `origin` and the offending key for: an unknown key at any level; a missing required key;
+    an unknown unit name or unit kind; an unknown link kind; `tree` and `event_number` not being both null or both set;
+    a link target whose collection is undeclared or whose raw container is neither that collection's nor one of its
+    shallow copies'; an index_table link with several targets; a raw branch mapped twice in one `fields` block; two
+    declarations producing the same column on one collection; a reserved name; an ignore rule with an empty reason.
+
+    Every field must state `unit`: a unit kind, or `none` for dimensionless and angular fields (stored as None).
 
     In the result, each link's `targets` keeps the YAML order, which defines the target codes: code i refers to the
     i-th raw container listed. Raw values are not converted here; `SourceSchema.scale` gives the factor to GeV, mm or
@@ -296,7 +343,13 @@ def parse_schema(text: str, origin: str) -> SourceSchema:
 
 
 def load_schema(source: str) -> SourceSchema:
-    """Load the packaged schemas/<source>.yaml. Raises FileNotFoundError if no such schema is packaged."""
+    """Load the packaged schemas/<source>.yaml.
+
+    Raises FileNotFoundError if no such schema is packaged, and ValueError if the file declares a different `source`.
+    """
     relative_path = f"schemas/{source}.yaml"
     text = (resources.files("colviews") / relative_path).read_text(encoding="utf-8")
-    return parse_schema(text, origin=relative_path)
+    schema = parse_schema(text, origin=relative_path)
+    if schema.source != source:
+        raise ValueError(f"{relative_path}: source is {schema.source!r}, but {source!r} was requested")
+    return schema
