@@ -77,15 +77,26 @@ collections:
     container: Jet
     fields:
       pt: {branch: pt, unit: energy}
-      eta: {branch: eta}
+      eta: {branch: eta, unit: none}
     links:
       constituent: {kind: index_table, table: JetPFCands, parent: jetIdx, child: pFCandsIdx, targets: {PFCands: pf_candidate}}
 ignore:
   - {pattern: "HLT_*", reason: "trigger decisions, not used by any view"}
 ```
 
-`unit` is `energy`, `length`, `inverse_energy`, or absent for dimensionless and angular fields.
-ATLAS adds `shallow_copies` under a collection (D5) and the link kinds `element_link`, `element_link_list`, `element_link_first`.
+`unit` is required on every field: `energy`, `length`, `inverse_energy`, or `none` for dimensionless and angular fields (D12).
+
+ATLAS adds the link kinds `element_link`, `element_link_list`, `element_link_first`, and `shallow_copies` under a collection (D5):
+
+```yaml
+shallow_copies:
+  chsg:
+    container: CHSGChargedParticleFlowObjects
+    fields:
+      pt: {branch: pt, unit: energy}
+```
+
+A shallow-copy field becomes the column `<prefix>_<field>` on the collection, here `chsg_pt`.
 
 ## Output layout
 

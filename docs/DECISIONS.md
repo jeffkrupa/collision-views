@@ -56,6 +56,12 @@ worktree of the wrong repository. For the same reason every shell command names 
 **D11. Nothing is pushed.**
 The brief asks for merges and commits, not for pushes. The commits stay local until the lead asks.
 
+**D12. `unit` is mandatory in the YAML schemas, with an explicit `none`.**
+From the T0 review. With an optional `unit`, a forgotten one means a factor of 1, so MeV values are written as GeV. Most
+verified facts are ΔR or ratios, which a consistent scale error does not change, so the tests would stay green. The loader
+also rejects a link target whose raw container does not belong to the target collection, and one raw branch feeding two
+canonical fields, for the same reason: both produce valid-looking output.
+
 ## Open questions for the lead (full list goes in the M1 report)
 
 **Q1. The low-pT muon fix cannot be reproduced from this production as it stands.**

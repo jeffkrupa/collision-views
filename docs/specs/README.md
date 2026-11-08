@@ -24,7 +24,7 @@ Claude-Session: https://claude.ai/code/session_017nSBJFsA99zbe349widoJ9
 - Run tests from your worktree:
 
 ```
-cd <worktree> && COLVIEWS_TESTDATA=/pscratch/sd/j/jkrupa/collision-views/testdata/prod100k_v1/ttbar_13TeV/seed1001341 PYTHONPATH=src /pscratch/sd/j/jkrupa/collision-views/venv/bin/python -m pytest -q
+cd <worktree> && mkdir -p /pscratch/sd/j/jkrupa/collision-views/tmp/<task id> && TMPDIR=/pscratch/sd/j/jkrupa/collision-views/tmp/<task id> COLVIEWS_TESTDATA=/pscratch/sd/j/jkrupa/collision-views/testdata/prod100k_v1/ttbar_13TeV/seed1001341 PYTHONPATH=src /pscratch/sd/j/jkrupa/collision-views/venv/bin/python -m pytest -q
 ```
 
 - The test seed has `atlas/DAOD_PHYSLITE.out.pool.root`, `atlas/pfo_weight.root`, `cms/step6_nano.root`,

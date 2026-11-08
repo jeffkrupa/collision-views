@@ -20,11 +20,11 @@ Waves run in order; tasks inside a wave run in parallel.
 
 | ID | Wave | Task | Depends on | Status |
 |---|---|---|---|---|
-| T0 | 0 | Scaffold, pins, test-data fixture, YAML schema loader | – | specified |
-| T1 | 1 | ATLAS EventFormat key map | T0 | – |
-| T2 | 1 | Link-resolution primitives | T0 | – |
-| T3 | 1 | Schema-driven ROOT reading (`uproot_common`) | T0 | – |
-| T4 | 1 | HepMC3 reader and schema | T0 | – |
+| T0 | 0 | Scaffold, pins, test-data fixture, YAML schema loader | – | merged (babb586) |
+| T1 | 1 | ATLAS EventFormat key map | T0 | implementing |
+| T2 | 1 | Link-resolution primitives | T0 | implementing |
+| T3 | 1 | Schema-driven ROOT reading (`uproot_common`) | T0 | implementing |
+| T4 | 1 | HepMC3 reader and schema | T0 | implementing |
 | T5 | 2 | CMS NanoAOD schema and reader, CMS facts | T2, T3 | – |
 | T6 | 2 | ATLAS PHYSLITE schema and reader, all listed links, ATLAS facts | T1, T2, T3 | – |
 | T7 | 3 | Parquet writer, sample config, pairing manifest, `convert` / `pair` | T4, T5, T6 | – |
