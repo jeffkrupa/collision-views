@@ -1,20 +1,29 @@
-"""The `colviews` command line: `convert` turns input files into per-source Parquet, `pair` builds the manifest."""
+"""The `colviews` command line: `convert` turns input files into per-source Parquet, `pair` builds the manifest,
+`build events` writes the event-level view, `validate` checks a sample's output, and `info` describes one input file."""
 
 import argparse
 import sys
 from collections.abc import Iterable, Iterator, Sequence
+from itertools import groupby
 from pathlib import Path
+from typing import Any
 
 import awkward as ak
 import numpy as np
+import pyarrow.parquet as pq
+import uproot
 
 from colviews.pairing import EventKey, build_manifest, write_manifest
-from colviews.samples import SampleConfig, find_seeds, load_sample, read_generation_provenance
+from colviews.samples import GenerationProvenance, SampleConfig, find_seeds, load_sample, read_generation_provenance
 from colviews.schema import load_schema
 from colviews.sources import READERS
-from colviews.writers.parquet import provenance_metadata, write_chunks
+from colviews.sources.atlas_eventformat import read_key_map
+from colviews.validate import validate_sample
+from colviews.views.events import EventViewConfig, build_event_view, load_event_view_config
+from colviews.writers.parquet import provenance_metadata, read_file_metadata, write_chunks
 
 _MAX_KEYS_SHOWN = 20  # problem keys printed per list; pairing_report.json has them all
+_INFO_MAX_EVENTS = 100  # `colviews info` reads at most this many events
 
 
 def _log(message: str) -> None:
@@ -74,6 +83,123 @@ def _run_pair(args: argparse.Namespace) -> int:
     return 0 if report.ok else 1
 
 
+def _paired_events(sample_directory: Path, rows: Sequence[dict[str, Any]], source: str) -> ak.Array:
+    """The source's converted events of the given manifest rows, in row order. A seed has one file per source."""
+    files = {row[f"{source}_file"] for row in rows}
+    if len(files) != 1:
+        raise ValueError(f"{source}: the manifest rows of one seed reference {sorted(files)}, expected a single file")
+    entries = np.array([row[f"{source}_entry"] for row in rows], dtype=np.int64)
+    return ak.from_parquet(sample_directory / files.pop())[entries]
+
+
+def _generation_of_converted_files(paths: Sequence[Path]) -> GenerationProvenance:
+    """The generation commit and uncommitted changes shared by a seed's converted files; ValueError if they differ."""
+    found = {
+        (metadata["colviews.generation_commit"], metadata["colviews.generation_uncommitted"])
+        for metadata in map(read_file_metadata, paths)
+    }
+    if len(found) != 1:
+        raise ValueError(f"{sorted(map(str, paths))}: converted files of one seed differ in generation provenance")
+    return GenerationProvenance(*found.pop())
+
+
+def _write_seed_view(
+    config: SampleConfig,
+    view_config: EventViewConfig,
+    sample_directory: Path,
+    seed: int,
+    rows: Sequence[dict[str, Any]],
+) -> None:
+    """Build and write the event view of one seed from its paired manifest rows, in row order (by event_number).
+
+    The file's input_file provenance names the converted files it was built from, relative to the sample directory.
+    """
+    sources = [*view_config.object_lists, view_config.truth_source]
+    files = sorted({row[f"{source}_file"] for source in sources for row in rows})
+    generation = _generation_of_converted_files([sample_directory / file for file in files])
+    metadata = provenance_metadata(config, seed, generation, ",".join(files))
+    view = build_event_view(
+        {source: _paired_events(sample_directory, rows, source) for source in sources},
+        view_config.object_lists,
+        view_config.truth_source,
+        view_config.truth_collection,
+    )
+    output = sample_directory / "views" / "events" / f"seed{seed}.parquet"
+    write_chunks([view], output, metadata)
+    _log(f"wrote {output}: {len(view)} events")
+
+
+def _run_build_events(args: argparse.Namespace) -> int:
+    config = load_sample(args.sample)
+    view_config = load_event_view_config()
+    missing = sorted({*view_config.object_lists, view_config.truth_source} - set(config.sources))
+    if missing:
+        _log(f"{config.name}: the event view needs sources {missing}, which the sample does not have")
+        return 1
+    sample_directory = args.out / config.name
+    manifest_path = sample_directory / "manifest.parquet"
+    if not manifest_path.exists():
+        _log(f"{manifest_path}: no manifest; run `colviews pair` first")
+        return 1
+    rows = pq.read_table(manifest_path).to_pylist()
+    paired = [row for row in rows if row["paired"]]
+    if len(paired) < len(rows):
+        _log(f"{config.name}: left out {len(rows) - len(paired)} unpaired rows of {len(rows)}")
+    # The manifest is sorted by (seed, event_number).
+    for seed, seed_rows in groupby(paired, key=lambda row: row["seed"]):
+        _write_seed_view(config, view_config, sample_directory, seed, list(seed_rows))
+    return 0
+
+
+def _run_validate(args: argparse.Namespace) -> int:
+    config = load_sample(args.sample)
+    problems = validate_sample(args.out / config.name, config)
+    for problem in problems:
+        _log(problem)
+    if problems:
+        _log(f"{config.name}: {len(problems)} problems found")
+        return 1
+    _log(f"{config.name}: valid")
+    return 0
+
+
+def _identify_source(path: Path) -> str | None:
+    """The source name of an input file (HepMC3 by file name, ROOT by the tree it holds); None if there is no match."""
+    if path.name.endswith((".hepmc3", ".hepmc3.gz")):
+        return "hepmc3"
+    try:
+        with uproot.open(path) as file:
+            trees = {key.split(";")[0] for key in file.keys()}
+    except (ValueError, OSError):  # how uproot rejects a file that is not ROOT
+        return None
+    matches = [source for source in READERS if load_schema(source).tree in trees]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _run_info(args: argparse.Namespace) -> int:
+    source = _identify_source(args.path)
+    if source is None:
+        _log(f"{args.path}: not a recognised input (.hepmc3[.gz], or a ROOT file with tree CollectionTree or Events)")
+        return 1
+    schema = load_schema(source)
+    events = next(READERS[source](str(args.path), schema, _INFO_MAX_EVENTS), None)
+    n_read = 0 if events is None else len(events)
+    if schema.tree is not None:
+        with uproot.open(args.path) as file:
+            n_events = str(file[schema.tree].num_entries)
+    else:  # no tree to count: HepMC3 has only the events read, and more may follow
+        n_events = str(n_read) if n_read < _INFO_MAX_EVENTS else f"{n_read} (the first {n_read} of the file were read)"
+    print(f"source: {source}")
+    print(f"events: {n_events}")
+    if source == "atlas_physlite":
+        print(f"key map entries: {len(read_key_map(str(args.path)))}")
+    print(f"mean objects per event (of the first {n_read} events):")
+    for collection in schema.collections:
+        mean = float(ak.mean(ak.num(events[collection.name]))) if events is not None else 0.0
+        print(f"  {collection.name}: {mean:.1f}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse the command line and run it, returning the process exit status."""
     parser = argparse.ArgumentParser(prog="colviews", description="Turn collider-simulation files into ML datasets.")
@@ -91,6 +217,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     pair.add_argument("sample", help="sample config name (samples/<name>.yaml)")
     pair.add_argument("--out", type=Path, required=True, help="output directory given to `convert`")
     pair.set_defaults(run=_run_pair)
+
+    build = commands.add_parser("build", help="build a view from the paired, converted sources")
+    view_kinds = build.add_subparsers(required=True)
+    events = view_kinds.add_parser("events", help="write the event-level view, one Parquet file per seed")
+    events.add_argument("sample", help="sample config name (samples/<name>.yaml)")
+    events.add_argument("--out", type=Path, required=True, help="output directory given to `convert`")
+    events.set_defaults(run=_run_build_events)
+
+    validate = commands.add_parser("validate", help="check a sample's output; exits non-zero naming any problem")
+    validate.add_argument("sample", help="sample config name (samples/<name>.yaml)")
+    validate.add_argument("--out", type=Path, required=True, help="output directory given to `convert`")
+    validate.set_defaults(run=_run_validate)
+
+    info = commands.add_parser("info", help="identify an input file and summarise its first events")
+    info.add_argument("path", type=Path, help="a .hepmc3[.gz] file, or a PHYSLITE or NanoAOD ROOT file")
+    info.set_defaults(run=_run_info)
 
     args = parser.parse_args(argv)
     return args.run(args)
