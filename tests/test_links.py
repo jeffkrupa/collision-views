@@ -11,6 +11,7 @@ from colviews.links import (
     first_link,
     index_table_to_lists,
     match_by_pdg_id_and_values,
+    one_to_one_delta_r_match,
     resolve_element_links,
 )
 
@@ -300,6 +301,144 @@ def test_delta_r_output_types():
     index, delta_r = delta_r_match(ak.Array([[0.0]]), ak.Array([[0.0]]), ak.Array([[0.1]]), ak.Array([[0.0]]), 0.4)
     assert str(index.type) == "1 * var * int32"
     assert str(delta_r.type) == "1 * var * float32"
+
+
+# one_to_one_delta_r_match
+
+
+def one_to_one_along_eta(reference_eta: list[float], other_eta: list[float], max_delta_r: float = 0.5) -> list[int]:
+    """The result for one event with every object at phi = 0, so that delta R is the difference in eta."""
+    result = one_to_one_delta_r_match(
+        ak.Array([reference_eta]),
+        ak.Array([[0.0] * len(reference_eta)]),
+        ak.Array([other_eta]),
+        ak.Array([[0.0] * len(other_eta)]),
+        max_delta_r,
+    )
+    return result[0].tolist()
+
+
+@pytest.mark.parametrize("other_eta, expected", [(0.24, [0]), (0.25, [-1])], ids=["inside", "at_the_edge"])
+def test_one_to_one_window_is_strict(other_eta, expected):
+    assert one_to_one_along_eta([0.0], [other_eta], max_delta_r=0.25) == expected
+
+
+@pytest.mark.parametrize(
+    "reference_phi, other_phi, expected",
+    [(math.pi - 0.05, -math.pi + 0.05, [[0]]), (-math.pi + 0.05, math.pi - 0.05, [[0]]), (0.0, 1.0, [[-1]])],
+    ids=["across_plus_pi", "across_minus_pi", "far_in_phi"],
+)
+def test_one_to_one_phi_difference_wraps_around(reference_phi, other_phi, expected):
+    result = one_to_one_delta_r_match(
+        ak.Array([[0.0]]), ak.Array([[reference_phi]]), ak.Array([[0.0]]), ak.Array([[other_phi]]), 0.2,
+    )
+    assert result.tolist() == expected
+
+
+@pytest.mark.parametrize(
+    "second_other_eta, expected", [(-0.2, [1, 0]), (-0.6, [1, -1])], ids=["next_in_window", "next_outside_window"],
+)
+def test_one_to_one_two_references_want_one_other(second_other_eta, expected):
+    """Reference 1 is closer to other 0 (0.05 against 0.15), so reference 0 can only take the second other."""
+    assert one_to_one_along_eta([0.0, 0.2], [0.15, second_other_eta]) == expected
+
+
+def test_one_to_one_two_others_want_one_reference():
+    assert one_to_one_along_eta([0.0], [0.2, 0.1]) == [-1, 0]
+
+
+def test_one_to_one_chain_differs_from_nearest_neighbour():
+    """Both others are nearest to reference 1. The closest pair takes it, which leaves reference 0 for other 0. Picking
+    in the order of the others would instead give other 0 reference 1."""
+    reference_eta, other_eta = [0.0, 0.3], [0.45, 0.2]
+    phi = ak.Array([[0.0, 0.0]])
+    nearest, _ = delta_r_match(ak.Array([other_eta]), phi, ak.Array([reference_eta]), phi, 0.5)
+    assert nearest.tolist() == [[1, 1]]
+    assert one_to_one_along_eta(reference_eta, other_eta) == [0, 1]
+
+
+@pytest.mark.parametrize("shuffled", ["references", "others"])
+def test_one_to_one_result_follows_a_permutation_of_the_inputs(shuffled):
+    n_objects = 20
+    rng = np.random.default_rng(7)
+    # Dense enough that pairs compete.
+    reference_eta, reference_phi, other_eta, other_phi = rng.uniform(-1.0, 1.0, (4, n_objects))
+    unchanged, permutation = np.arange(n_objects), rng.permutation(n_objects)
+    reference_order = permutation if shuffled == "references" else unchanged
+    other_order = permutation if shuffled == "others" else unchanged
+
+    def match(references: np.ndarray, others: np.ndarray) -> np.ndarray:
+        return ak.to_numpy(
+            one_to_one_delta_r_match(
+                ak.Array([reference_eta[references].tolist()]),
+                ak.Array([reference_phi[references].tolist()]),
+                ak.Array([other_eta[others].tolist()]),
+                ak.Array([other_phi[others].tolist()]),
+                0.4,
+            )[0]
+        )
+
+    original = match(unchanged, unchanged)
+    assert 0 < (original == -1).sum() < n_objects
+
+    reordered = match(reference_order, other_order)
+    in_original_reference_positions = np.where(reordered >= 0, reference_order[reordered], -1)
+    assert in_original_reference_positions.tolist() == original[other_order].tolist()
+
+
+@pytest.mark.parametrize(
+    "reference_eta, other_eta, expected",
+    [([0.1, -0.1], [0.0], [0]), ([0.0], [0.1, -0.1], [0, -1]), ([0.1, -0.1], [0.0, 0.0], [0, 1])],
+    ids=["references_tie_for_one_other", "others_tie_for_one_reference", "all_pairs_tie"],
+)
+def test_one_to_one_equal_delta_r_goes_to_the_lower_position(reference_eta, other_eta, expected):
+    assert one_to_one_along_eta(reference_eta, other_eta) == expected
+
+
+@pytest.mark.parametrize("nan_at", ["reference_eta", "reference_phi", "other_eta", "other_phi"])
+def test_one_to_one_nan_coordinate_never_matches(nan_at):
+    """Object 0 on each side would pair if not for the NaN; objects 1 are far away and still pair."""
+    columns = {
+        "reference_eta": [0.0, 3.0],
+        "reference_phi": [0.0, 0.0],
+        "other_eta": [0.1, 3.1],
+        "other_phi": [0.0, 0.0],
+    }
+    columns[nan_at][0] = math.nan
+    result = one_to_one_delta_r_match(*(ak.Array([column]) for column in columns.values()), 0.4)
+    assert result.tolist() == [[-1, 1]]
+
+
+def test_one_to_one_objects_are_used_once_per_event_only():
+    single = ak.Array([[0.0], [0.0]])
+    assert one_to_one_delta_r_match(single, single, single, single, 0.4).tolist() == [[0], [0]]
+
+
+def test_one_to_one_empty_events_on_either_side():
+    result = one_to_one_delta_r_match(
+        ak.Array([[], [0.0], [0.0]]),
+        ak.Array([[], [0.0], [0.0]]),
+        ak.Array([[0.0], [], [0.1]]),
+        ak.Array([[0.0], [], [0.0]]),
+        0.4,
+    )
+    assert result.tolist() == [[-1], [], [0]]
+    assert str(result.type) == "3 * var * int32"
+
+
+@pytest.mark.parametrize(
+    "reference, other, n_events",
+    [
+        (ak.Array([[], []]), ak.Array([[], []]), 2),
+        (ak.Array([[0.0], [0.0]]), ak.Array([[], []]), 2),
+        (ak.Array([[0.0]])[:0], ak.Array([[0.0]])[:0], 0),
+    ],
+    ids=["all_events_empty", "no_others", "no_events"],
+)
+def test_one_to_one_is_var_int32_when_everything_is_empty(reference, other, n_events):
+    result = one_to_one_delta_r_match(reference, reference, other, other, 0.4)
+    assert result.tolist() == [[] for _ in range(n_events)]
+    assert str(result.type) == f"{n_events} * var * int32"
 
 
 # match_by_pdg_id_and_values
