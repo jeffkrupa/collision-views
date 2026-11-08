@@ -95,6 +95,17 @@ def index_table_to_lists(parent: ak.Array, child: ak.Array, n_parent: ak.Array) 
     return ak.unflatten(ak.unflatten(children, n_children), n_parent)
 
 
+def _delta_r_matrix(first_eta: ak.Array, first_phi: ak.Array, second_eta: ak.Array, second_phi: ak.Array) -> np.ndarray:
+    """delta R (float64) of one event, rows counting `first` objects and columns `second` objects, NaN where a
+    coordinate is NaN. eta dimensionless, phi in rad, wrapped into [-pi, pi) when differencing."""
+    eta_1, phi_1, eta_2, phi_2 = (
+        np.asarray(column, dtype=np.float64) for column in (first_eta, first_phi, second_eta, second_phi)
+    )
+    # Follows `nearest` in multidetector-dataset/scripts/compare_truthmatch.py (commit 5823182).
+    d_phi = (phi_1[:, None] - phi_2[None, :] + np.pi) % (2 * np.pi) - np.pi
+    return np.hypot(eta_1[:, None] - eta_2[None, :], d_phi)
+
+
 def delta_r_match(
     source_eta: ak.Array, source_phi: ak.Array, target_eta: ak.Array, target_phi: ak.Array, max_delta_r: float,
 ) -> tuple[ak.Array, ak.Array]:
@@ -109,17 +120,12 @@ def delta_r_match(
     delta_r = np.full(n_source.sum(), np.nan, dtype=np.float32)
 
     for event, first_source in enumerate(np.cumsum(n_source) - n_source):
-        s_eta, s_phi, t_eta, t_phi = (
-            np.asarray(column[event], dtype=np.float64) for column in (source_eta, source_phi, target_eta, target_phi)
-        )
-        if s_eta.size == 0 or t_eta.size == 0:
+        distance = _delta_r_matrix(source_eta[event], source_phi[event], target_eta[event], target_phi[event])
+        if distance.size == 0:
             continue
-        # Follows `nearest` in multidetector-dataset/scripts/compare_truthmatch.py (commit 5823182).
-        d_phi = (s_phi[:, None] - t_phi[None, :] + np.pi) % (2 * np.pi) - np.pi
-        distance = np.hypot(s_eta[:, None] - t_eta[None, :], d_phi)
         distance = np.where(np.isnan(distance), np.inf, distance)  # np.argmin alone would return the first NaN
         nearest = np.argmin(distance, axis=1)
-        nearest_delta_r = distance[np.arange(len(s_eta)), nearest]
+        nearest_delta_r = distance[np.arange(len(distance)), nearest]
 
         in_window = nearest_delta_r < max_delta_r
         matched_source = first_source + np.flatnonzero(in_window)
@@ -127,6 +133,34 @@ def delta_r_match(
         delta_r[matched_source] = nearest_delta_r[in_window]
 
     return ak.unflatten(index, n_source), ak.unflatten(delta_r, n_source)
+
+
+def one_to_one_delta_r_match(
+    reference_eta: ak.Array, reference_phi: ak.Array, other_eta: ak.Array, other_phi: ak.Array, max_delta_r: float,
+) -> ak.Array:
+    """For each `other` object, the int32 position of the `reference` object it is paired with, -1 when it has none.
+
+    eta dimensionless, phi in rad, within the same event. Candidate pairs have delta R strictly below max_delta_r and
+    are taken in increasing delta R, each reference and each other object used at most once. Equal delta R is resolved
+    by reference position, then other position. A NaN coordinate never matches.
+    """
+    n_other = ak.to_numpy(ak.num(other_eta))
+    index = np.full(n_other.sum(), -1, dtype=np.int32)
+
+    for event, first_other in enumerate(np.cumsum(n_other) - n_other):
+        distance = _delta_r_matrix(reference_eta[event], reference_phi[event], other_eta[event], other_phi[event])
+        # np.nonzero lists candidates by reference, then other; the stable sort keeps that order for equal delta R.
+        reference, other = np.nonzero(distance < max_delta_r)  # a NaN delta R compares False
+        closest_first = np.argsort(distance[reference, other], kind="stable")
+
+        reference_used = np.zeros(distance.shape[0], dtype=bool)
+        other_used = np.zeros(distance.shape[1], dtype=bool)
+        for r, o in zip(reference[closest_first], other[closest_first], strict=True):
+            if not reference_used[r] and not other_used[o]:
+                index[first_other + o] = r
+                reference_used[r] = other_used[o] = True
+
+    return ak.unflatten(index, n_other)
 
 
 def match_by_pdg_id_and_values(
