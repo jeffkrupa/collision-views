@@ -1,4 +1,5 @@
-# ATLAS mc20a DAOD_PHYSLITE. Members are <C>Aux.<v> (static) or <C>AuxDyn.<v> (dynamic); ElementLinks are resolved in T6b.
+# ATLAS mc20a DAOD_PHYSLITE. Members are <C>Aux.<v> (static) or <C>AuxDyn.<v> (dynamic). An ElementLink becomes an index
+# column on its owner (docs/DESIGN.md, Links), resolved with the file's own key map.
 # sources/atlas_physlite.py derives the columns that are not one branch of one container: track pt/eta/charge,
 # pflow_weight, and on `event` rho, n_vertices, reco_vertex_*, truth_vertex_* and met_<variant>_pt/_phi.
 #
@@ -34,6 +35,9 @@ collections:
           phi: {branch: phi, unit: none}
           mass: {branch: m, unit: energy}
           matched_to_pv: {branch: matchedToPV, unit: none}
+    links:
+      track:  # the first entry only
+        {kind: element_link_first, branch: chargedObjectLinks, targets: {InDetTrackParticles: track}}
 
   flow_element_neutral:
     container: GlobalNeutralParticleFlowObjects
@@ -61,6 +65,9 @@ collections:
           mass: {branch: m, unit: energy}
           cs_weight: {branch: CSWeight, unit: none}
           soft_killer_weight: {branch: SoftKillerWeight, unit: none}
+    links:
+      topo_cluster:  # the first entry only
+        {kind: element_link_first, branch: otherObjectLinks, targets: {CaloCalTopoClusters: topo_cluster}}
 
   track:
     container: InDetTrackParticles
@@ -77,6 +84,8 @@ collections:
       n_sct_hits: {branch: numberOfSCTHits, unit: none}
       n_trt_hits: {branch: numberOfTRTHits, unit: none}
       n_innermost_pixel_layer_hits: {branch: numberOfInnermostPixelLayerHits, unit: none}
+    links:
+      truth_particle: {kind: element_link, branch: truthParticleLink, targets: {TruthParticles: truth_particle}}
 
   topo_cluster:
     container: CaloCalTopoClusters
@@ -95,6 +104,15 @@ collections:
       mass: {branch: m, unit: energy}
       constit_scale_pt: {branch: JetConstitScaleMomentum_pt, unit: energy}
       jvt_pass: {branch: NNJvtPass, unit: none}
+    links:
+      constituent:  # the CHSG jet-finder inputs, index-aligned with the Global flow elements (docs/DECISIONS.md, D5)
+        kind: element_link_list
+        branch: constituentLinks
+        targets:
+          CHSGChargedParticleFlowObjects: flow_element_charged
+          CHSGNeutralParticleFlowObjects: flow_element_neutral
+      ghost_track: {kind: element_link_list, branch: GhostTrack, targets: {InDetTrackParticles: track}}
+      btagging: {kind: element_link, branch: btaggingLink, targets: {BTagging_AntiKt4EMPFlow: btagging}}
 
   large_r_jet:
     container: AnalysisLargeRJets
@@ -125,6 +143,8 @@ collections:
       y: {branch: y, unit: length}
       z: {branch: z, unit: length}
       vertex_type: {branch: vertexType, unit: none}
+    links:
+      track: {kind: element_link_list, branch: trackParticleLinks, targets: {InDetTrackParticles: track}}
 
   truth_particle:
     container: TruthParticles
@@ -161,6 +181,8 @@ collections:
       eta: {branch: eta, unit: none}
       phi: {branch: phi, unit: none}
       mass: {branch: m, unit: energy}
+    links:
+      constituent: {kind: element_link_list, branch: constituentLinks, targets: {TruthParticles: truth_particle}}
 
   electron:
     container: AnalysisElectrons
@@ -197,16 +219,6 @@ collections:
       charge: {branch: charge, unit: none}
 
 ignore:
-  # Links of the declared collections that T6b turns into index columns.
-  - {pattern: "AnalysisJetsAuxDyn.constituentLinks", reason: "resolved in T6b"}
-  - {pattern: "AnalysisJetsAuxDyn.GhostTrack", reason: "resolved in T6b"}
-  - {pattern: "AnalysisJetsAuxDyn.btaggingLink*", reason: "resolved in T6b"}
-  - {pattern: "GlobalChargedParticleFlowObjectsAux.chargedObjectLinks", reason: "resolved in T6b"}
-  - {pattern: "GlobalNeutralParticleFlowObjectsAux.otherObjectLinks", reason: "resolved in T6b"}
-  - {pattern: "InDetTrackParticlesAuxDyn.truthParticleLink*", reason: "resolved in T6b"}
-  - {pattern: "PrimaryVerticesAuxDyn.trackParticleLinks", reason: "resolved in T6b"}
-  - {pattern: "AntiKt4TruthDressedWZJetsAux.constituentLinks", reason: "resolved in T6b"}
-
   # Members that uproot does not read correctly.
   - {pattern: "METAssoc_AnalysisMETAux.jetLink", reason: "uproot appears to misread it: keys like 1, 2 and 65536, and a real hash with its halves swapped (T2 review)"}
   - {pattern: "TruthParticlesAux.prodVtxLink", reason: "uproot cannot read this member at all"}

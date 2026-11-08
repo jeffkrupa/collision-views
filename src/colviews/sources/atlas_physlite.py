@@ -2,7 +2,8 @@
 
 The canonical fields and `raw` records come from sources/uproot_common.py and schemas/atlas_physlite.yaml. This module
 adds what is not one branch of one container: the CHSG and CSSK shallow copies as columns of the Global flow elements,
-the PFlow weight, the track kinematics, and the event-level vertices, pile-up density and MET terms.
+the PFlow weight, the track kinematics, the event-level vertices, pile-up density and MET terms, and the ElementLinks
+as index columns.
 """
 
 from collections.abc import Iterator, Mapping, Sequence
@@ -11,7 +12,9 @@ import awkward as ak
 import numpy as np
 import uproot
 
-from colviews.schema import CollectionSpec, ShallowCopySpec, SourceSchema
+from colviews.links import first_link, resolve_element_links
+from colviews.schema import CollectionSpec, LinkSpec, ShallowCopySpec, SourceSchema
+from colviews.sources.atlas_eventformat import read_key_map
 from colviews.sources.uproot_common import iterate_tree, to_canonical
 
 _EVENT_SHAPE = "Kt4EMPFlowEventShape"
@@ -77,11 +80,32 @@ def _copy_branches(schema: SourceSchema) -> list[str]:
     ]
 
 
+def _split_link_branches(branch: str) -> tuple[str, str]:
+    """The uproot keys of the m_persKey and m_persIndex sub-branches of a split ElementLink branch."""
+    return f"{branch}/{branch}.m_persKey", f"{branch}/{branch}.m_persIndex"
+
+
+def _link_branches(
+    all_branches: Sequence[str], schema: SourceSchema
+) -> Iterator[tuple[CollectionSpec, LinkSpec, str]]:
+    """Each link of the schema as (owning collection, link, full branch name of its member in the tree).
+
+    Raises ValueError naming the link if the tree does not store its member.
+    """
+    for collection in schema.collections:
+        members = member_branches(all_branches, collection.container)
+        for link in collection.links:
+            if link.branch not in members:
+                raise ValueError(f"{collection.name}.{link.name}: branch {link.branch!r} not found in the tree")
+            yield collection, link, members[link.branch]
+
+
 def handled_branches(path: str, schema: SourceSchema) -> set[str]:
     """Branches read other than as canonical fields or raw, or structural (split parents).
 
-    Read by this module: the shallow-copy members, ρ and the MET members. Structural: for each container read, its
-    interface branch `<C>` and its aux-store branch `<C>Aux.`, which hold no values of their own.
+    Read by this module: the shallow-copy members, ρ, the MET members and the ElementLink members, with the two
+    sub-branches of a split link. Structural: for each container read, its interface branch `<C>` and its aux-store
+    branch `<C>Aux.`, which hold no values of their own.
     """
     containers = {schema.event.container, _EVENT_SHAPE, *(container for container, _ in _MET_TERMS.values())}
     for collection in schema.collections:
@@ -92,7 +116,10 @@ def handled_branches(path: str, schema: SourceSchema) -> set[str]:
     for container in containers:
         handled.update((container, f"{container}Aux."))
     with uproot.open(path) as file:
-        return handled & set(file[schema.tree].keys())
+        stored = file[schema.tree].keys()
+    for _, _, branch in _link_branches(stored, schema):
+        handled.update((branch, *_split_link_branches(branch)))
+    return handled & set(stored)
 
 
 def _fall_back_to_global(stored: ak.Array, global_values: ak.Array, name: str) -> ak.Array:
@@ -197,6 +224,30 @@ def _event_columns(
     return result
 
 
+def _link_columns(
+    link: LinkSpec, branch: str, extra: Mapping[str, ak.Array], key_map: Mapping[int, str]
+) -> dict[str, ak.Array]:
+    """The columns of one ElementLink (docs/DESIGN.md, "Links"), from `extra`, which holds the member or its halves.
+
+    <name>_index (int32) counts positions in the target collection of the same event, -1 for unresolved. <name>_target
+    (int8), present only with several targets, is the position of the target in the link's `targets`. Both have one
+    entry per owning object, except `element_link_list`, which has a list per object.
+    """
+    key_branch, index_branch = _split_link_branches(branch)
+    if key_branch in extra:
+        pers_key, pers_index = extra[key_branch], extra[index_branch]
+    else:
+        pers_key, pers_index = extra[branch].m_persKey, extra[branch].m_persIndex
+    if link.kind == "element_link_first":
+        pers_key, pers_index = first_link(pers_key), first_link(pers_index)
+
+    target_code, index = resolve_element_links(pers_key, pers_index, key_map, link.targets)
+    columns = {f"{link.name}_index": index}
+    if len(link.targets) > 1:
+        columns[f"{link.name}_target"] = target_code
+    return columns
+
+
 def _with_columns(record: ak.Array, new: Mapping[str, ak.Array], depth_limit: int) -> ak.Array:
     """The record with columns added or replaced. depth_limit: 1 for the event record, 2 for a collection."""
     return ak.zip({**{name: record[name] for name in ak.fields(record)}, **new}, depth_limit=depth_limit)
@@ -226,13 +277,21 @@ def read_events(path: str, schema: SourceSchema, step_size: int) -> Iterator[ak.
 
     Beyond the schema's fields, flow_element_charged has chsg_* and pflow_weight (CHSG pT / Global pT),
     flow_element_neutral has chsg_* and cssk_*, track has pt, eta and charge, and event has the columns of
-    _event_columns. A canonical float with no value is NaN, in place of the file's code (see _codes_to_nan and
-    _met_term; docs/DECISIONS.md, D14). Link columns are added in T6b. Raises ValueError if a shallow copy, MET term or
-    member is malformed (see the functions above).
+    _event_columns. Each ElementLink of the schema becomes the columns of _link_columns. A canonical float with no value
+    is NaN, in place of the file's code (see _codes_to_nan and _met_term; docs/DECISIONS.md, D14). Raises ValueError if
+    a shallow copy, MET term or member is malformed, or a link's branch is missing (see the functions above).
     """
     with uproot.open(path) as file:
-        stored = set(file[schema.tree].keys())
-    extra_branches = [_RHO_BRANCH, *_met_branches(), *(name for name in _copy_branches(schema) if name in stored)]
+        stored = file[schema.tree].keys()
+    key_map = read_key_map(path)
+    links = list(_link_branches(stored, schema))
+    link_branches = []
+    for _, _, branch in links:
+        halves = _split_link_branches(branch)
+        link_branches.extend(halves if halves[0] in stored else (branch,))
+    extra_branches = [
+        _RHO_BRANCH, *_met_branches(), *(name for name in _copy_branches(schema) if name in stored), *link_branches
+    ]
 
     for events, extra in iterate_tree(path, schema, step_size, member_branches, extra_branches):
         columns = {name: events[name] for name in ak.fields(events)}
@@ -247,4 +306,8 @@ def read_events(path: str, schema: SourceSchema, step_size: int) -> Iterator[ak.
         columns["flow_element_charged"] = _with_columns(charged, weight, depth_limit=2)
         columns["track"] = _with_columns(columns["track"], _track_columns(columns["track"]), depth_limit=2)
         columns["event"] = _with_columns(columns["event"], _event_columns(columns, extra, schema), depth_limit=1)
+        for collection, link, branch in links:
+            columns[collection.name] = _with_columns(
+                columns[collection.name], _link_columns(link, branch, extra, key_map), depth_limit=2
+            )
         yield ak.zip(columns, depth_limit=1)
