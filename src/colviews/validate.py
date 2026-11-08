@@ -28,15 +28,23 @@ _MANIFEST_PROVENANCE_KEYS = (
 )
 _PER_SEED_PROVENANCE_KEYS = (*_MANIFEST_PROVENANCE_KEYS, "colviews.seed", "colviews.input_file")
 
+_MAX_VERTEX_COORDINATE_MM = 300.0  # |x|, |y| and |z| of a reconstructed vertex: the beam spot's few cm, and then some
+_VERTEX_COORDINATES = ("x", "y", "z")
+
 # Plausible ranges of the canonical event-level fields common to the reco sources (docs/DESIGN.md). A value in the wrong
-# unit leaves them: an energy density in MeV, a length in the wrong unit.
+# unit leaves them: an energy density in MeV, a length 10 times too large.
 _EVENT_FIELD_RANGES: dict[str, tuple[float, float]] = {
     "rho": (0.0, 100.0),  # GeV
     "mu": (0.0, 200.0),  # pile-up interactions
     "n_vertices": (0.0, 200.0),
+    **{f"reco_vertex_{axis}": (-_MAX_VERTEX_COORDINATE_MM, _MAX_VERTEX_COORDINATE_MM) for axis in _VERTEX_COORDINATES},
 }
-_MAX_VERTEX_COORDINATE_MM = 300.0  # |x|, |y| and |z| of a reconstructed vertex: the beam spot's few cm, and then some
-_VERTEX_COORDINATES = ("x", "y", "z")
+
+# A vertex position left in cm is 10 times too small, so it stays inside the range above. The length of the luminous
+# region shows it instead: the standard deviation of reco_vertex_z over the test seed is 37.9 mm (ATLAS) and 33.2 mm
+# (CMS), and would be 3 to 4 in cm.
+_VERTEX_Z_SPREAD_RANGE_MM = (10.0, 100.0)
+_MIN_EVENTS_FOR_VERTEX_Z_SPREAD = 20  # fewer events do not measure a spread well enough to fail a file on
 
 
 def _row_count_problems(path: Path, expected_rows: int) -> list[str]:
@@ -80,10 +88,24 @@ def _outside_range_problem(path: Path, name: str, values: ak.Array, low: float, 
     return [f"{path}: {name} has {outside.size} values outside the plausible range [{low}, {high}], e.g. {outside[0]}"]
 
 
+def _vertex_z_spread_problem(path: Path, name: str, z: ak.Array) -> list[str]:
+    """A problem naming the column if the standard deviation [mm] of its finite values, one per event of the seed, is
+    outside _VERTEX_Z_SPREAD_RANGE_MM. Not checked with fewer than _MIN_EVENTS_FOR_VERTEX_Z_SPREAD finite values."""
+    values = ak.to_numpy(z).astype(np.float64)
+    finite = values[np.isfinite(values)]
+    if finite.size < _MIN_EVENTS_FOR_VERTEX_Z_SPREAD:
+        return []
+    low, high = _VERTEX_Z_SPREAD_RANGE_MM
+    spread = float(np.std(finite))
+    if low <= spread <= high:
+        return []
+    return [f"{path}: {name} has standard deviation {spread:.3g} mm, outside [{low}, {high}] mm: wrong length unit?"]
+
+
 def _event_view_range_problems(path: Path, view_config: EventViewConfig) -> list[str]:
-    """Range problems of one event-view file: `rho`, `mu`, `n_vertices` and the reco vertex coordinates of each reco
-    source's event record, and the coordinates of every object list that has any (the reconstructed vertices). NaN is
-    legal."""
+    """Range problems of one event-view file (one seed): `rho`, `mu`, `n_vertices`, the reco vertex coordinates and the
+    spread of reco_vertex_z of each reco source's event record, and the coordinates of every object list that has any
+    (the reconstructed vertices). NaN is legal. A missing event field is a problem naming it."""
     view = ak.from_parquet(path)
     problems = []
     for source, collections in view_config.object_lists.items():
@@ -93,10 +115,9 @@ def _event_view_range_problems(path: Path, view_config: EventViewConfig) -> list
                 problems.append(f"{path}: {source}.event has no field {field!r}")
                 continue
             problems += _outside_range_problem(path, f"{source}.event.{field}", event[field], low, high)
+        if "reco_vertex_z" in ak.fields(event):
+            problems += _vertex_z_spread_problem(path, f"{source}.event.reco_vertex_z", event.reco_vertex_z)
         limit = _MAX_VERTEX_COORDINATE_MM
-        for coordinate in _VERTEX_COORDINATES:
-            field = f"reco_vertex_{coordinate}"
-            problems += _outside_range_problem(path, f"{source}.event.{field}", event[field], -limit, limit)
         for collection in collections:
             objects = view[source][collection]
             for coordinate in _VERTEX_COORDINATES:
@@ -109,10 +130,10 @@ def _event_view_range_problems(path: Path, view_config: EventViewConfig) -> list
 def validate_sample(sample_directory: Path, config: SampleConfig) -> list[str]:
     """Every problem found in the sample's output directory, each naming a file and what is wrong; empty when valid.
 
-    Checks that manifest.parquet exists and every row is paired; every source file the manifest references exists, is
-    readable and has one row per manifest row referencing it; views/events/seed<N>.parquet exists for each seed with
-    paired rows and holds one row per paired row; every Parquet file under the directory has complete provenance
-    (docs/DESIGN.md), and the event views have plausible values (see _event_view_range_problems).
+    Checks that manifest.parquet exists, has rows and every row is paired; every source file the manifest references
+    exists, is readable and has one row per manifest row referencing it; views/events/seed<N>.parquet exists for each
+    seed with paired rows and holds one row per paired row; every Parquet file under the directory has complete
+    provenance (docs/DESIGN.md), and the event views have plausible values (see _event_view_range_problems).
     """
     manifest_path = sample_directory / "manifest.parquet"
     if not manifest_path.exists():
@@ -122,7 +143,7 @@ def validate_sample(sample_directory: Path, config: SampleConfig) -> list[str]:
     except (OSError, pa.ArrowException) as error:
         return [f"{manifest_path}: not a readable Parquet file ({error})"]
 
-    problems = []
+    problems = [] if rows else [f"{manifest_path}: holds no rows"]
     unpaired = [(row["seed"], row["event_number"]) for row in rows if not row["paired"]]
     if unpaired:
         problems.append(f"{manifest_path}: {len(unpaired)} rows are not paired, e.g. keys {unpaired[:5]}")

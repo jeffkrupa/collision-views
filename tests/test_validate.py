@@ -50,6 +50,12 @@ def test_missing_manifest(sample_directory):
     assert "manifest.parquet" in problems[0] and "missing" in problems[0]
 
 
+def test_manifest_without_rows(sample_directory):
+    path = sample_directory / "manifest.parquet"
+    pq.write_table(pq.read_table(path).slice(0, 0), path, compression="zstd")
+    assert any("manifest.parquet" in problem and "holds no rows" in problem for problem in _validate(sample_directory))
+
+
 def test_unpaired_row(sample_directory):
     path = sample_directory / "manifest.parquet"
     manifest = pq.read_table(path)
@@ -132,11 +138,40 @@ def test_empty_uncommitted_changes_are_valid(sample_output):
         ["cms_nano", "other_pv", "z"],
     ],
 )
-def test_vertex_z_in_wrong_units_is_found(sample_directory, field):
-    _rewrite_view(sample_directory, field, lambda z: z * 10.0)  # mm as if it were cm: a factor 10
+def test_vertex_z_ten_times_too_large_is_outside_the_range(sample_directory, field):
+    _rewrite_view(sample_directory, field, lambda z: z * 10.0)
     problems = _validate(sample_directory)
     name = ".".join(field)
     assert any(name in problem and "outside the plausible range" in problem for problem in problems), problems
+
+
+@pytest.mark.parametrize("source", ["atlas_physlite", "cms_nano"])
+@pytest.mark.parametrize("factor", [10.0, 0.1])
+def test_reco_vertex_z_in_wrong_units_has_the_wrong_spread(sample_directory, source, factor):
+    """A factor 0.1 is a vertex left in cm: it stays inside +-300 mm, so only the spread can show it."""
+    field = [source, "event", "reco_vertex_z"]
+    _rewrite_view(sample_directory, field, lambda z: z * factor)
+    problems = _validate(sample_directory)
+    assert any(".".join(field) in problem and "standard deviation" in problem for problem in problems), problems
+    if factor < 1:
+        assert len(problems) == 1, problems
+
+
+def test_too_few_finite_vertices_to_measure_a_spread_are_not_a_problem(sample_directory):
+    field = ["cms_nano", "event", "reco_vertex_z"]
+    _rewrite_view(sample_directory, field, lambda z: ak.where(ak.local_index(z) < 90, np.nan, z / 10.0))
+    assert _validate(sample_directory) == []
+
+
+@pytest.mark.parametrize("coordinate", ["x", "y", "z"])
+def test_missing_reco_vertex_field_is_named(sample_directory, coordinate):
+    path = _view_path(sample_directory)
+    metadata = read_file_metadata(path)
+    field = ["atlas_physlite", "event", f"reco_vertex_{coordinate}"]
+    write_chunks([ak.without_field(ak.from_parquet(path), field)], path, metadata)
+    problems = _validate(sample_directory)
+    expected = f"atlas_physlite.event has no field 'reco_vertex_{coordinate}'"
+    assert any(expected in problem for problem in problems), problems
 
 
 @pytest.mark.parametrize(

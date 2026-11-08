@@ -34,11 +34,13 @@ from colviews.cli import main as colviews_main
 from colviews.samples import load_sample
 from colviews.schema import load_schema
 from colviews.sources import READERS
-from colviews.writers.parquet import write_chunks
+from colviews.writers.parquet import read_file_metadata, write_chunks
 
 DEFAULT_SAMPLE = "prod100k_v1_ttbar_13TeV"
 STEP_SIZE = 1000  # the default of `colviews convert`: the whole test seed is one chunk
 MODES = ("read_only", "read_write")
+EVENTS_FOR_GB_PROJECTION = 500_000
+BYTES_PER_GB = 1e9
 VARIANTS = ("full", "pv_charged", "pv_charged_suppressed_neutrals", "no_raw", "float16")
 VARIANT_TITLES = {
     "full": "full",
@@ -186,24 +188,43 @@ def _without_raw(events: ak.Array) -> ak.Array:
     return events
 
 
+def _float32_canonical_fields(record: ak.Array) -> list[str]:
+    """The float32 canonical fields of a record (`event` or a collection); `raw` is not canonical."""
+    return [
+        name
+        for name in ak.fields(record)
+        if name != "raw" and ak.flatten(record[name], axis=None).layout.dtype == np.dtype("float32")
+    ]
+
+
+def _as_float16(values: ak.Array) -> ak.Array:
+    """float16 of `values`. Rounding reaches inf at |value| >= 65520 (the largest finite float16 is 65504), silently:
+    _float16_lost_values counts it."""
+    with np.errstate(over="ignore"):
+        return ak.values_astype(values, np.float16)
+
+
+def _float16_lost_values(events: ak.Array) -> dict[str, int]:
+    """How many float32 canonical values float16 cannot hold: finite ones that become inf, and non-zero ones that are
+    flushed to 0 (|value| <= 2**-25)."""
+    became_inf = flushed_to_zero = 0
+    for field in ak.fields(events):
+        for name in _float32_canonical_fields(events[field]):
+            values = ak.to_numpy(ak.flatten(events[field][name], axis=None))
+            converted = ak.to_numpy(ak.flatten(_as_float16(events[field][name]), axis=None))
+            became_inf += int(np.count_nonzero(np.isinf(converted) & np.isfinite(values)))
+            flushed_to_zero += int(np.count_nonzero((converted == 0) & (values != 0)))
+    return {"became_inf": became_inf, "flushed_to_zero": flushed_to_zero}
+
+
 def _float32_canonical_fields_as_float16(events: ak.Array) -> ak.Array:
     """`events` with the float32 canonical fields of `event` and of every collection as float16; `raw` is unchanged."""
-
-    def is_float32(values: ak.Array) -> bool:
-        return ak.flatten(values, axis=None).layout.dtype == np.dtype("float32")
-
-    def as_float16(values: ak.Array) -> ak.Array:
-        with np.errstate(over="ignore"):  # |value| > 65504 becomes inf: one ATLAS truth_vertex.t on the test seed
-            return ak.values_astype(values, np.float16)
-
     for field in ak.fields(events):
         record = events[field]
         if not ak.fields(record):  # a top-level scalar: seed, event_number, entry
             continue
-        columns = {
-            name: as_float16(record[name]) if name != "raw" and is_float32(record[name]) else record[name]
-            for name in ak.fields(record)
-        }
+        columns = {name: record[name] for name in ak.fields(record)}
+        columns |= {name: _as_float16(record[name]) for name in _float32_canonical_fields(record)}
         events = ak.with_field(events, ak.zip(columns, depth_limit=record.ndim), field)
     return events
 
@@ -218,35 +239,73 @@ VARIANT_TRANSFORMS = {
 
 def _measure_sizes(
     sample: str, work_directory: Path, converted_directory: Path
-) -> dict[str, dict[str, dict[str, dict[str, float]]]]:
-    """Variant -> source -> field (or _total) -> compressed and uncompressed bytes per event."""
+) -> tuple[dict[str, dict[str, dict]], dict[str, dict[str, int]]]:
+    """(variant -> source -> sizes in bytes per event, source -> _float16_lost_values).
+
+    The sizes are `collections` (field -> compressed and uncompressed column chunks), `column_chunks` (their sum, which
+    excludes the Parquet footer), `file_size` (of the whole file on disk, with footer and magic) and `events_in_file`.
+    Every variant is written with the full file's provenance, so that the footers are comparable.
+    """
     config = load_sample(sample)
-    result: dict[str, dict[str, dict[str, dict[str, float]]]] = {variant: {} for variant in VARIANTS}
+    sizes: dict[str, dict[str, dict]] = {variant: {} for variant in VARIANTS}
+    float16_lost = {}
     variant_directory = work_directory / "size_variants"
     variant_directory.mkdir(parents=True, exist_ok=True)
     for source in config.sources:
         converted = next((converted_directory / sample / source).glob("seed*.parquet"))
         events = ak.from_parquet(converted)
+        float16_lost[source] = _float16_lost_values(events)
         for variant in VARIANTS:
             if variant == "full":
                 path = converted
             else:
                 path = variant_directory / f"{source}.{variant}.parquet"
-                write_chunks([VARIANT_TRANSFORMS[variant](events, source)], path, {})
-            sizes, n_events = _column_sizes(path)
-            per_event = {
-                field: {kind: value / n_events for kind, value in by_kind.items()} for field, by_kind in sizes.items()
+                write_chunks([VARIANT_TRANSFORMS[variant](events, source)], path, read_file_metadata(converted))
+            columns, n_events = _column_sizes(path)
+            collections = {
+                field: {kind: value / n_events for kind, value in by_kind.items()} for field, by_kind in columns.items()
             }
-            per_event["_total"] = {
-                kind: sum(by_field[kind] for by_field in per_event.values()) for kind in ("compressed", "uncompressed")
+            sizes[variant][source] = {
+                "collections": collections,
+                "column_chunks": {
+                    kind: sum(by_field[kind] for by_field in collections.values())
+                    for kind in ("compressed", "uncompressed")
+                },
+                "file_size": path.stat().st_size / n_events,
+                "events_in_file": n_events,
             }
-            result[variant][source] = per_event
             if variant != "full":
                 path.unlink(missing_ok=True)
-    return result
+    return sizes, float16_lost
 
 
-def _markdown_report(machine: dict[str, str], throughput: dict, sizes: dict, n_runs: int) -> str:
+def _grand_totals(sizes: dict[str, dict[str, dict]]) -> dict[str, dict[str, dict[str, float]]]:
+    """Variant -> the sizes summed over the sources, in bytes per event and in GB (1e9 bytes) per 500k events."""
+    totals = {}
+    for variant in VARIANTS:
+        per_source = sizes[variant].values()
+        bytes_per_event = {
+            "file_size": sum(entry["file_size"] for entry in per_source),
+            "column_chunks_compressed": sum(entry["column_chunks"]["compressed"] for entry in per_source),
+            "column_chunks_uncompressed": sum(entry["column_chunks"]["uncompressed"] for entry in per_source),
+        }
+        totals[variant] = {
+            "bytes_per_event": bytes_per_event,
+            "gb_per_500k_events": {
+                kind: value * EVENTS_FOR_GB_PROJECTION / BYTES_PER_GB for kind, value in bytes_per_event.items()
+            },
+        }
+    return totals
+
+
+def _markdown_report(
+    machine: dict[str, str],
+    throughput: dict,
+    sizes: dict,
+    float16_lost: dict[str, dict[str, int]],
+    n_runs: int,
+    work_directory: Path,
+) -> str:
     def rate(entry: dict[str, float]) -> str:
         spread = f"spread {entry['relative_spread']:.0%}"
         return f"{entry['median']:.1f} ({entry['min']:.1f} to {entry['max']:.1f}, {spread})"
@@ -258,7 +317,7 @@ def _markdown_report(machine: dict[str, str], throughput: dict, sizes: dict, n_r
         "",
         f"## Throughput: events/s on one core (median and range of {n_runs} runs; taskset to one CPU)",
         "",
-        "Interpreter start-up and imports are excluded. Parquet is written to the work directory (Lustre scratch).",
+        f"Interpreter start-up and imports are excluded. Parquet is written to {work_directory}.",
         "",
         "| source | read only | read + write |",
         "|---|---|---|",
@@ -274,20 +333,62 @@ def _markdown_report(machine: dict[str, str], throughput: dict, sizes: dict, n_r
         for source in throughput
     ]
 
-    lines += ["", "## Size per event in bytes (compressed / uncompressed)", ""]
+    def pair(entry: dict[str, float]) -> str:
+        return f"{entry['compressed']:.0f} / {entry['uncompressed']:.0f}"
+
     sources = list(sizes["full"])
+    events_in_file = sizes["full"][sources[0]]["events_in_file"]
+    lines += [
+        "",
+        "## Size per event in bytes (compressed / uncompressed)",
+        "",
+        "The file size includes the Parquet footer and magic, which grow with the columns and row groups and not with",
+        f"the events: its per-event value holds for files of {events_in_file} events, as here.",
+        "",
+    ]
     for source in sources:
-        fields = sorted({field for variant in VARIANTS for field in sizes[variant][source] if field != "_total"})
+        by_variant = [sizes[variant][source] for variant in VARIANTS]
+        fields = sorted({field for entry in by_variant for field in entry["collections"]})
         lines += [f"### {source}", "", "| collection | " + " | ".join(VARIANT_TITLES[v] for v in VARIANTS) + " |"]
         lines.append("|---|" + "---|" * len(VARIANTS))
-        for field in [*fields, "_total"]:
-            cells = []
-            for variant in VARIANTS:
-                entry = sizes[variant][source].get(field)
-                cells.append(f"{entry['compressed']:.0f} / {entry['uncompressed']:.0f}" if entry else "-")
-            name = "**total**" if field == "_total" else field
-            lines.append(f"| {name} | " + " | ".join(cells) + " |")
+        for field in fields:
+            lines.append(f"| {field} | " + " | ".join(pair(entry["collections"][field]) for entry in by_variant) + " |")
+        column_chunks = " | ".join(pair(entry["column_chunks"]) for entry in by_variant)
+        lines.append(f"| **total, column chunks, excluding footer** | {column_chunks} |")
+        file_size = " | ".join(f"{entry['file_size']:.0f}" for entry in by_variant)
+        lines.append(f"| **file size on disk, including footer** | {file_size} |")
         lines.append("")
+
+    lines += [
+        "## Grand total across the three sources, per variant",
+        "",
+        f"GB is 1e9 bytes, projected to {EVENTS_FOR_GB_PROJECTION} events from the per-event values.",
+        "",
+        "| variant | file size: bytes/event | GB per 500k | column chunks compressed: bytes/event | GB per 500k "
+        "| column chunks uncompressed: bytes/event | GB per 500k |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for variant, total in _grand_totals(sizes).items():
+        cells = [
+            f"{total['bytes_per_event'][kind]:.0f} | {total['gb_per_500k_events'][kind]:.1f}"
+            for kind in ("file_size", "column_chunks_compressed", "column_chunks_uncompressed")
+        ]
+        lines.append(f"| {VARIANT_TITLES[variant]} | " + " | ".join(cells) + " |")
+
+    lines += [
+        "",
+        "## float16 what-if: values float16 cannot hold",
+        "",
+        "Counted on the float32 canonical fields, the ones the variant converts. `raw` is unchanged.",
+        "",
+        "| source | finite values that became inf | non-zero values flushed to 0 |",
+        "|---|---|---|",
+    ]
+    for source, lost in float16_lost.items():
+        lines.append(f"| {source} | {lost['became_inf']} | {lost['flushed_to_zero']} |")
+    total_inf = sum(lost["became_inf"] for lost in float16_lost.values())
+    total_flushed = sum(lost["flushed_to_zero"] for lost in float16_lost.values())
+    lines += [f"| **total** | {total_inf} | {total_flushed} |", ""]
     return "\n".join(lines)
 
 
@@ -321,11 +422,17 @@ def main() -> int:
         raise RuntimeError("colviews convert failed")
 
     throughput = _measure_throughput(args.sample, args.seed_directory, args.work_directory, cpu, args.runs)
-    sizes = _measure_sizes(args.sample, args.work_directory, converted)
+    sizes, float16_lost = _measure_sizes(args.sample, args.work_directory, converted)
     machine["loadavg_at_end"] = Path("/proc/loadavg").read_text().strip()
-    report = _markdown_report(machine, throughput, sizes, args.runs)
-    print(report)
-    results = {"machine": machine, "runs": args.runs, "throughput": throughput, "sizes": sizes}
+    print(_markdown_report(machine, throughput, sizes, float16_lost, args.runs, args.work_directory))
+    results = {
+        "machine": machine,
+        "runs": args.runs,
+        "throughput": throughput,
+        "sizes": sizes,
+        "grand_total": _grand_totals(sizes),
+        "float16_lost_values": float16_lost,
+    }
     args.json.write_text(json.dumps(results, indent=2))
     return 0
 
