@@ -164,8 +164,9 @@ The numbers here are one-off counts on the test seed (100 events), not from revi
 move a little.
 
 **D16. The jet level comes first.** Lead's decision; collaborators are not being polled. The paired-jet table is built next
-and the particle-level tables follow it, so the brief's three levels all stand. With the contents of D17, jets above 20 GeV
-take about 34 kB/event (17 GB per 500k) against 272 kB (136 GB) for the per-event files, which stay as the input. Only 14 %
+and the particle-level tables follow it, so the brief's three levels all stand. With the contents of D17 the jet table takes
+48 kB/event as built (24 GB per 500k; T11, truth 4.8, ATLAS 27.1, CMS 16.2) against 272 kB (136 GB) for the per-event files, which
+stay as the input. The first estimate of 34 kB left out the derived member columns (10 kB) and the full HepMC record. Only 14 %
 of ATLAS flow elements and 8 % of CMS PF candidates are in those jets, so event-wide studies need the per-event files.
 
 **D17. What a jet carries, and the storage choices left open by D8.** Lead accepted the recommendations.
@@ -186,9 +187,12 @@ the paired sample. There is no η cut.
 **D20. One row per jet per side, joined by `pair_id`.** Lead confirmed. `pair_id` is the position of the truth jet in the
 event's truth-jet list, so (seed, event_number, pair_id) is the join key. A jet with a partner on only one side keeps its row.
 Paired loading and the paired h5 use complete triplets only; single-detector use takes every row. Reco jets above 20 GeV with no
-selected truth partner are kept with `pair_id = -1` (ATLAS 0.73, CMS 1.02 per event); those below 20 GeV are not kept (2.33 and
-1.27 per event). Matching is one-to-one, closest pair first. Of 558 truth jets, 540 have both partners, 16 ATLAS only, 1 CMS
-only, 1 neither; 13 of the 16 are below 28 GeV, so paired training loses about 3 %, mostly at the low-pT edge.
+selected truth partner are kept with `pair_id = -1` (ATLAS 0.58, CMS 0.67 per event); those below 20 GeV are not kept. Matching
+is one-to-one, closest pair first. With the common truth jets (T11), of 592 truth jets on the test seed 559 have both partners, 15
+ATLAS only, 18 CMS only, 0 neither, so paired training loses 5.6 %. The ATLAS-only jets are soft hadronic ones (median truth pT
+23 GeV; ATLAS stores jets from 9.7 GeV, CMS from 15). 17 of the 18 CMS-only jets are led by a muon from a W or τ decay (share of
+the jet pT 0.66–1.00, truth pT 35–427 GeV): D21 keeps muons in the truth jets, CMS clusters them, and ATLAS jet inputs contain
+none. Whether such jets should be truth jets at all is an open question for the lead.
 
 **D21. Common truth jets: the definitions the brief leaves open.**
 - Visible means status 1 except neutrinos (|pdgId| 12, 14, 16). Muons are visible.
@@ -202,3 +206,6 @@ only, 1 neither; 13 of the 16 are below 28 GeV, so paired training loses about 3
 - Ghost label: the hadrons enter the clustering with momentum scaled by 1e-18. Cone label: each hadron goes to its nearest stored
   truth jet if that is within ΔR < 0.3, as in ATLAS's `HadronConeExclTruthLabelID`.
 - Truth jets are stored above 20 GeV (D19), sorted by decreasing pT. R = 1.0 is not built, since M2 is AK4 only (D17).
+
+**D22. `h5py==3.13.0` is added for the h5 export.** It is not in the brief's dependency list but is implied by the brief's
+"HDF5", as PyYAML is by "YAML". LCG_110 ships this version.

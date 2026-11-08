@@ -19,9 +19,11 @@ src/colviews/
   links.py                   link resolution, no experiment knowledge
   pairing.py                 the manifest
   truth.py                   common truth, computed once from HepMC
+  views/common.py            helpers shared by the views
   views/events.py            event-level view
+  views/jets.py, jets.yaml   paired-jet view: one row per jet per side, joined by pair_id
   writers/parquet.py         Parquet output and provenance metadata
-  cli.py                     colviews convert | pair | build truth | build events | validate | info
+  cli.py                     colviews convert | pair | build truth | build jets | build events | validate | info
 ```
 
 Experiment-specific names and units live only in `schemas/` and in the `sources/` module of that experiment.
@@ -121,6 +123,7 @@ A shallow-copy field becomes the column `<prefix>_<field>` on the collection, he
 <out>/<sample>/<source>/seed<N>.parquet
 <out>/<sample>/truth/seed<N>.parquet
 <out>/<sample>/views/events/seed<N>.parquet
+<out>/<sample>/views/jets/<side>/seed<N>.parquet       side: truth or a reco source name
 ```
 
 Every Parquet file carries in its key-value metadata: `colviews.production` (e.g. `prod100k_v1`),
