@@ -4,8 +4,11 @@
 # Every length has a canonical field here, so `raw` holds no cm value. Electron_sip3d is titled "in cm" but is a
 # significance, dimensionless: it stays in raw.
 #
-# Integer indices the file stores directly (Jet_genJetIdx, GenPart_genPartIdxMother, ...) stay in raw under their NanoAOD
-# names. Jet_genJetIdx points past the stored GenJet in some events, so it is not a valid link as it stands.
+# Integer indices the file stores directly (Jet_genJetIdx, GenPart_genPartIdxMother, ...) stay in raw under their
+# NanoAOD names. Jet_genJetIdx points past the stored GenJet in some events, so it is not a valid link as it stands.
+#
+# A canonical float with no value is NaN (docs/DECISIONS.md, D14). The file codes those as -1 or -9, read_events
+# replaces the code, and the fields concerned are marked below. `raw` is left as stored.
 source: cms_nano
 tree: Events
 event_number: event
@@ -69,13 +72,14 @@ collections:
       charge: {branch: charge, unit: none}
       puppi_weight: {branch: puppiWeight, unit: none}
       puppi_weight_no_lep: {branch: puppiWeightNoLep, unit: none}
-      # -1 cm in the file, so -10 mm here, when the candidate has no track details. A negative d0_err or dz_err marks that.
+      # NaN where the candidate has no track details (raw d0Err < 0), which the file codes as -1: d0, d0_err, dz, dz_err
+      # and the float track parameters below (trk_eta and trk_phi are coded -9). Integer fields keep the file's codes.
       d0: {branch: d0, unit: length}
       d0_err: {branch: d0Err, unit: length}
       dz: {branch: dz, unit: length}
       dz_err: {branch: dzErr, unit: length}
       pv_assoc_quality: {branch: pvAssocQuality, unit: none}
-      # Without track details: trk_pt and trk_p are -1, trk_eta and trk_phi are -9.
+      # Float track parameters: NaN without track details, as d0 above.
       trk_pt: {branch: trkPt, unit: energy}
       trk_eta: {branch: trkEta, unit: none}
       trk_phi: {branch: trkPhi, unit: none}
@@ -114,7 +118,7 @@ collections:
       eta: {branch: eta, unit: none}
       phi: {branch: phi, unit: none}
       mass: {branch: mass, unit: energy}
-      msoftdrop: {branch: msoftdrop, unit: energy}
+      msoftdrop: {branch: msoftdrop, unit: energy}  # NaN for a fat jet with no subjets (file: -1 GeV)
       raw_factor: {branch: rawFactor, unit: none}
       area: {branch: area, unit: none}
       n_constituents: {branch: nConstituents, unit: none}
@@ -141,6 +145,7 @@ collections:
       hadron_flavour: {branch: hadronFlavour, unit: none}
       parton_flavour: {branch: partonFlavour, unit: none}
     links:
+      # In GenJetCands, pFCandsIdx counts GenCands, despite its name.
       constituent: {kind: index_table, table: GenJetCands, parent: jetIdx, child: pFCandsIdx, targets: {GenCands: gen_cand}}
 
   gen_jet_ak8:
@@ -250,14 +255,14 @@ collections:
     container: PFClusterECAL
     fields: &pf_cluster_fields  # `time` (ns) stays in raw
       energy: {branch: energy, unit: energy}
-      corrected_energy: {branch: correctedEnergy, unit: energy}  # -1 if not set: always for HCAL
+      corrected_energy: {branch: correctedEnergy, unit: energy}  # NaN where not set (file: -1): all HCAL, HF, HO
       eta: {branch: eta, unit: none}
       phi: {branch: phi, unit: none}
       x: {branch: x, unit: length}
       y: {branch: y, unit: length}
       z: {branch: z, unit: length}
       layer: {branch: layer, unit: none}
-      depth: {branch: depth, unit: none}  # integer-valued depth segment
+      depth: {branch: depth, unit: none}  # PFCluster::depth, in depth segments; non-integer for 28 % of HCAL clusters
       size: {branch: size, unit: none}
   pf_cluster_hcal: {container: PFClusterHCAL, fields: *pf_cluster_fields}
   pf_cluster_hf: {container: PFClusterHF, fields: *pf_cluster_fields}
@@ -316,7 +321,7 @@ collections:
       dxy_err: {branch: dxyErr, unit: length}
       dz: {branch: dz, unit: length}
       dz_err: {branch: dzErr, unit: length}
-      conv_vtx_radius: {branch: convVtxRadius, unit: length}
+      conv_vtx_radius: {branch: convVtxRadius, unit: length}  # NaN with no conversion vertex radius (file: -1 cm)
 
   muon:
     container: Muon
@@ -394,4 +399,4 @@ ignore:
   - {pattern: "TrigObj_*", reason: "trigger objects, of use only with the trigger decisions no view reads"}
   - {pattern: "PSWeight", reason: "a dummy parton-shower weight, 1.0 in every event"}
   - {pattern: "event", reason: "already the top-level event_number"}
-  - {pattern: "JetPFCands_pt", reason: "equal to PFCands_pt of the linked candidate on every row, so pf_candidate.pt holds it"}
+  - {pattern: "JetPFCands_pt", reason: "equal to PFCands_pt of the linked candidate on every row"}

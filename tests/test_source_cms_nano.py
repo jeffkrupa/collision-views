@@ -46,6 +46,21 @@ MET_FIELDS = [
     for component, branch in zip(("pt", "phi"), branches, strict=True)
 ]
 
+# Canonical floats the file codes as "no value" (docs/DECISIONS.md, D14):
+# (collection, raw branch that is negative for those objects, canonical fields that are NaN there, how many objects).
+PF_TRACK_DETAIL_FIELDS = (
+    "d0", "d0_err", "dz", "dz_err", "trk_pt", "trk_eta", "trk_phi", "trk_p", "trk_chi2", "vtx_chi2",
+)  # fmt: skip
+NO_VALUE_CASES = [
+    ("pf_candidate", "PFCands_d0Err", PF_TRACK_DETAIL_FIELDS, 113712),
+    ("low_pt_electron", "LowPtElectron_convVtxRadius", ("conv_vtx_radius",), 84),
+    ("fat_jet", "FatJet_msoftdrop", ("msoftdrop",), 11),
+    ("pf_cluster_ecal", "PFClusterECAL_correctedEnergy", ("corrected_energy",), 0),
+    ("pf_cluster_hcal", "PFClusterHCAL_correctedEnergy", ("corrected_energy",), 15993),
+    ("pf_cluster_hf", "PFClusterHF_correctedEnergy", ("corrected_energy",), 87305),
+    ("pf_cluster_ho", "PFClusterHO_correctedEnergy", ("corrected_energy",), 297),
+]
+
 
 @pytest.fixture(scope="module")
 def nano_path(testdata) -> str:
@@ -143,28 +158,69 @@ def test_common_event_field_is_its_raw_branch(
 def test_lengths_are_cm_times_ten_and_energies_unchanged(
     events: ak.Array, raw: dict[str, ak.Array], collection: str, field: str, branch: str, factor: float
 ) -> None:
-    assert np.allclose(to_float64(events[collection][field]), to_float64(raw[branch]) * factor, rtol=1e-6, atol=0)
+    """Where a value exists: test_no_value_codes_are_nan_on_exactly_the_flagged_objects pins the NaN entries."""
+    canonical, stored = to_float64(events[collection][field]), to_float64(raw[branch])
+    has_value = ~np.isnan(canonical)
+    assert has_value.any()
+    assert np.allclose(canonical[has_value], stored[has_value] * factor, rtol=1e-6, atol=0)
 
 
 def test_every_canonical_field_follows_its_declared_unit(
     events: ak.Array, raw: dict[str, ak.Array], schema: SourceSchema
 ) -> None:
+    """Only the no-value fields may hold NaN, and only those are compared on their entries with a value."""
     factors = {"length": CM_TO_MM, "energy": 1.0, None: 1.0}
+    may_be_nan = {(collection, field) for collection, _, fields, _ in NO_VALUE_CASES for field in fields}
     records = [(events.event, schema.event, "")]
     records += [(events[collection.name], collection, f"{collection.container}_") for collection in schema.collections]
-    wrong = [
-        f"{spec.name}.{field.name}"
-        for record, spec, prefix in records
-        for field in spec.fields
-        if not np.allclose(
-            to_float64(record[field.name]),
-            to_float64(raw[prefix + field.branch]) * factors[field.unit],
-            rtol=1e-6,
-            atol=0,
-            equal_nan=True,
-        )
-    ]
+    wrong = []
+    for record, spec, prefix in records:
+        for field in spec.fields:
+            canonical, stored = to_float64(record[field.name]), to_float64(raw[prefix + field.branch])
+            compared = ~np.isnan(canonical) if (spec.name, field.name) in may_be_nan else np.ones(len(canonical), bool)
+            if not np.allclose(canonical[compared], stored[compared] * factors[field.unit], rtol=1e-6, atol=0):
+                wrong.append(f"{spec.name}.{field.name}")
     assert wrong == []
+
+
+@pytest.mark.parametrize("collection, flag_branch, fields, n_no_value", NO_VALUE_CASES)
+def test_no_value_codes_are_nan_on_exactly_the_flagged_objects(
+    events: ak.Array,
+    raw: dict[str, ak.Array],
+    collection: str,
+    flag_branch: str,
+    fields: tuple[str, ...],
+    n_no_value: int,
+) -> None:
+    no_value = to_float64(raw[flag_branch]) < 0
+    assert no_value.sum() == n_no_value
+    for field in fields:
+        assert np.array_equal(np.isnan(to_float64(events[collection][field])), no_value), field
+        assert ak.flatten(events[collection][field]).layout.dtype == np.float32, field
+
+
+def test_every_pf_candidate_track_detail_code_marks_the_same_candidates(raw: dict[str, ak.Array]) -> None:
+    """Masking every track-detail field on d0Err alone is exact: each carries its code on those candidates only."""
+    no_details = to_float64(raw["PFCands_d0Err"]) < 0
+    codes = {
+        "d0": -1, "dz": -1, "dzErr": -1, "trkPt": -1, "trkP": -1, "trkChi2": -1, "vtxChi2": -1,
+        "trkEta": -9, "trkPhi": -9,
+    }  # fmt: skip
+    for member, code in codes.items():
+        assert np.array_equal(to_float64(raw[f"PFCands_{member}"]) == code, no_details), member
+
+
+def test_missing_track_details_do_not_follow_charge(events: ak.Array) -> None:
+    no_details = np.isnan(to_float64(events.pf_candidate.d0_err))
+    charge = to_float64(events.pf_candidate.charge)
+    assert np.sum(no_details & (charge != 0)) == 20653
+    assert np.sum(~no_details & (charge == 0)) == 3
+
+
+def test_fat_jet_without_soft_drop_mass_has_no_subjet(events: ak.Array, raw: dict[str, ak.Array]) -> None:
+    """The missing mass goes with subJetIdx1 == -1, which `raw` keeps as stored."""
+    assert np.array_equal(np.isnan(to_float64(events.fat_jet.msoftdrop)), to_float64(raw["FatJet_subJetIdx1"]) == -1)
+    assert ak.to_list(events.fat_jet.raw.subJetIdx1) == ak.to_list(raw["FatJet_subJetIdx1"])
 
 
 def test_every_branch_documented_in_cm_is_a_length_field(tree: uproot.TTree, schema: SourceSchema) -> None:
@@ -217,8 +273,16 @@ def test_ignored_parton_shower_weight_is_a_dummy(raw: dict[str, ak.Array]) -> No
     assert ak.all(raw["PSWeight"] == 1.0)
 
 
+def test_constituent_links_declare_the_collection_their_indices_count(schema: SourceSchema) -> None:
+    """The reader does not use `targets`, so only this holds the declaration to what the file's indices count."""
+    targets = {collection.name: link.targets for collection in schema.collections for link in collection.links}
+    assert targets == {"jet": {"PFCands": "pf_candidate"}, "gen_jet": {"GenCands": "gen_cand"}}
+
+
 def test_jet_pf_candidates_cover_every_jet(events: ak.Array, raw: dict[str, ak.Array]) -> None:
-    assert ak.all(ak.num(events.jet.constituent_index, axis=2) >= 1)
+    n_linked = ak.num(events.jet.constituent_index, axis=2)
+    assert ak.all(n_linked >= 1)
+    assert ak.all(n_linked == events.jet.n_constituents)
     assert ak.all((raw["JetPFCands_jetIdx"] >= 0) & (raw["JetPFCands_jetIdx"] < ak.num(events.jet)))
 
 
