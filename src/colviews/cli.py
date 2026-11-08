@@ -1,6 +1,6 @@
 """The `colviews` command line: `convert` turns input files into per-source Parquet, `pair` builds the manifest,
-`build truth` writes the common truth jets, `build events` writes the event-level view, `validate` checks a sample's
-output, and `info` describes one input file."""
+`build truth` writes the common truth jets, `build events` and `build jets` write the event-level and jet-level views,
+`validate` checks a sample's output, and `info` describes one input file."""
 
 import argparse
 import sys
@@ -22,6 +22,7 @@ from colviews.sources.atlas_eventformat import read_key_map
 from colviews.truth import build_truth_jets
 from colviews.validate import validate_sample
 from colviews.views.events import EventViewConfig, build_event_view, load_event_view_config
+from colviews.views.jets import JetViewConfig, build_jet_view, load_jet_view_config
 from colviews.writers.parquet import provenance_metadata, read_file_metadata, write_chunks
 
 _MAX_KEYS_SHOWN = 20  # problem keys printed per list; pairing_report.json has them all
@@ -131,25 +132,95 @@ def _write_seed_view(
     _log(f"wrote {output}: {len(view)} events")
 
 
-def _run_build_events(args: argparse.Namespace) -> int:
-    config = load_sample(args.sample)
-    view_config = load_event_view_config()
-    missing = sorted({*view_config.object_lists, view_config.truth_source} - set(config.sources))
+def _paired_manifest_rows(
+    config: SampleConfig, sample_directory: Path, sources: Iterable[str]
+) -> list[dict[str, Any]] | None:
+    """The manifest's paired rows, sorted by (seed, event_number). None, after saying why, if the sample lacks one of
+    `sources` or has no manifest."""
+    missing = sorted(set(sources) - set(config.sources))
     if missing:
-        _log(f"{config.name}: the event view needs sources {missing}, which the sample does not have")
-        return 1
-    sample_directory = args.out / config.name
+        _log(f"{config.name}: the view needs sources {missing}, which the sample does not have")
+        return None
     manifest_path = sample_directory / "manifest.parquet"
     if not manifest_path.exists():
         _log(f"{manifest_path}: no manifest; run `colviews pair` first")
-        return 1
+        return None
     rows = pq.read_table(manifest_path).to_pylist()
     paired = [row for row in rows if row["paired"]]
     if len(paired) < len(rows):
         _log(f"{config.name}: left out {len(rows) - len(paired)} unpaired rows of {len(rows)}")
-    # The manifest is sorted by (seed, event_number).
+    return paired
+
+
+def _run_build_events(args: argparse.Namespace) -> int:
+    config = load_sample(args.sample)
+    view_config = load_event_view_config()
+    sample_directory = args.out / config.name
+    paired = _paired_manifest_rows(config, sample_directory, [*view_config.object_lists, view_config.truth_source])
+    if paired is None:
+        return 1
     for seed, seed_rows in groupby(paired, key=lambda row: row["seed"]):
         _write_seed_view(config, view_config, sample_directory, seed, list(seed_rows))
+    return 0
+
+
+def _write_seed_jets(
+    config: SampleConfig,
+    view_config: JetViewConfig,
+    sample_directory: Path,
+    seed: int,
+    rows: Sequence[dict[str, Any]],
+) -> None:
+    """Build and write the jet view of one seed from its paired manifest rows, one file per side, skipping any side
+    whose file exists.
+
+    The files' input_file provenance names the converted files and the truth file, relative to the sample directory.
+    Raises ValueError if the truth file does not hold the seed's events.
+    """
+    outputs = {
+        side: sample_directory / "views" / "jets" / side / f"seed{seed}.parquet"
+        for side in ("truth", *view_config.reco)
+    }
+    to_write = {side: path for side, path in outputs.items() if not path.exists()}
+    for side, path in outputs.items():
+        if side not in to_write:
+            _log(f"skipped {path}: already exists")
+    if not to_write:
+        return
+
+    sources = [*view_config.reco, view_config.truth_source]
+    truth_file = f"truth/seed{seed}.parquet"
+    files = sorted({truth_file, *(row[f"{source}_file"] for source in sources for row in rows)})
+    generation = _generation_of_converted_files([sample_directory / file for file in files])
+    metadata = provenance_metadata(config, seed, generation, ",".join(files))
+
+    events = {source: _paired_events(sample_directory, rows, source) for source in sources}
+    # A truth file has the event order of its converted HepMC file, so the same manifest entries select its rows.
+    entries = np.array([row[f"{view_config.truth_source}_entry"] for row in rows], dtype=np.int64)
+    truth = ak.from_parquet(sample_directory / truth_file)[entries]
+    if not ak.array_equal(truth.event_number, events[view_config.truth_source].event_number):
+        raise ValueError(f"{truth_file}: does not hold the events of {view_config.truth_source} in the same order")
+
+    view = build_jet_view(events, truth.truth_jet, view_config)
+    for side, output in to_write.items():
+        write_chunks([view[side]], output, metadata)
+        _log(f"wrote {output}: {len(view[side])} jets")
+
+
+def _run_build_jets(args: argparse.Namespace) -> int:
+    config = load_sample(args.sample)
+    view_config = load_jet_view_config()
+    sample_directory = args.out / config.name
+    paired = _paired_manifest_rows(config, sample_directory, [*view_config.reco, view_config.truth_source])
+    if paired is None:
+        return 1
+    for seed in sorted({row["seed"] for row in paired}):
+        truth_file = sample_directory / "truth" / f"seed{seed}.parquet"
+        if not truth_file.exists():
+            _log(f"{truth_file}: no truth jets; run `colviews build truth` first")
+            return 1
+    for seed, seed_rows in groupby(paired, key=lambda row: row["seed"]):
+        _write_seed_jets(config, view_config, sample_directory, seed, list(seed_rows))
     return 0
 
 
@@ -265,6 +336,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     events.add_argument("sample", help="sample config name (samples/<name>.yaml)")
     events.add_argument("--out", type=Path, required=True, help="output directory given to `convert`")
     events.set_defaults(run=_run_build_events)
+
+    jets = view_kinds.add_parser("jets", help="write the paired-jet view, one Parquet file per seed and side")
+    jets.add_argument("sample", help="sample config name (samples/<name>.yaml)")
+    jets.add_argument("--out", type=Path, required=True, help="output directory given to `convert`")
+    jets.set_defaults(run=_run_build_jets)
 
     validate = commands.add_parser("validate", help="check a sample's output; exits non-zero naming any problem")
     validate.add_argument("sample", help="sample config name (samples/<name>.yaml)")

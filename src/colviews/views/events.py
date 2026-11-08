@@ -12,7 +12,7 @@ import awkward as ak
 import numpy as np
 import yaml
 
-_LINK_COLUMN_SUFFIXES = ("_index", "_target")  # a link's integer columns, in the naming of docs/DESIGN.md
+from colviews.views.common import canonical_only, check_same_events
 
 
 @dataclass(frozen=True)
@@ -37,11 +37,6 @@ def load_event_view_config() -> EventViewConfig:
     return EventViewConfig(object_lists, truth_source, truth_collection)
 
 
-def _canonical_only(records: ak.Array) -> ak.Array:
-    """The record (or var * record) with its `raw` record and its link columns (docs/DESIGN.md) removed."""
-    return records[[name for name in ak.fields(records) if name != "raw" and not name.endswith(_LINK_COLUMN_SUFFIXES)]]
-
-
 def build_event_view(
     sources: Mapping[str, ak.Array],
     object_lists: Mapping[str, Sequence[str]],
@@ -59,17 +54,14 @@ def build_event_view(
     truth_source). Units are the canonical GeV, mm and rad. Raises ValueError if the inputs do not hold the same (seed,
     event_number) in the same order.
     """
+    check_same_events(sources, truth_source)
     reference = sources[truth_source]
-    for name, events in sources.items():
-        same_seed = ak.array_equal(events.seed, reference.seed)
-        if not (same_seed and ak.array_equal(events.event_number, reference.event_number)):
-            raise ValueError(f"source {name!r} does not hold the same (seed, event_number) in the same order")
 
     view = {"seed": reference.seed, "event_number": reference.event_number}
     for source, collections in object_lists.items():
         events = sources[source]
-        fields = {"event": _canonical_only(events.event)}
-        fields |= {name: _canonical_only(events[name]) for name in collections}
+        fields = {"event": canonical_only(events.event)}
+        fields |= {name: canonical_only(events[name]) for name in collections}
         view[source] = ak.zip(fields, depth_limit=1)
 
     particles = reference[truth_collection]
