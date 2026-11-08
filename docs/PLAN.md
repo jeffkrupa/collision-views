@@ -7,9 +7,9 @@ Task specs: `specs/`. Rules every implementer and reviewer follows: `specs/READM
 
 | | Content | Status |
 |---|---|---|
-| **M1** | Readers, key map, link resolver, pairing manifest, event-level Parquet on the test files; all tests green. Report: design note (`DESIGN_NOTE_M1.md`), events/s per core, size per event with and without pile-up candidates | **done 2026-11-08, reported; waiting for the lead's decisions** |
-| M2 | Common truth module, jet-level paired table, particle-level tables, physics closure, optional METMaker step, truth-matching module | waiting for M1 report and the lead's decisions |
-| M3 | Loaders (paired and unpaired), tensor export, docs with the 20-line example | not started |
+| **M1** | Readers, key map, link resolver, pairing manifest, event-level Parquet on the test files; all tests green. Report: design note (`DESIGN_NOTE_M1.md`), events/s per core, size per event with and without pile-up candidates | **done 2026-11-08, reported** |
+| M2 | Jets first (`DECISIONS.md`, D16): common truth jets, jet-level paired table, its padded h5 export, physics closure. Then truth MET and hard-process record, particle-level tables, optional METMaker step, truth-matching module | in progress |
+| M3 | Loaders (paired and unpaired), tensor export beyond the jet h5 (D18), docs with the 20-line example | not started |
 | M4 | Batch submission, scale test on full `prod100k_v1` tt̄, size and runtime table | not started |
 
 **Stop and report after M1.**
@@ -32,6 +32,16 @@ Waves run in order; tasks inside a wave run in parallel.
 | T8 | 5 | Event-level view, `build events` / `validate` / `info`, cross-source facts, measurement script | T7 | merged |
 
 Status values: – (not specified), specified, implementing, in review, changes requested, merged (commit).
+
+## M2 tasks, jets first
+
+| ID | Wave | Task | Depends on | Status |
+|---|---|---|---|---|
+| T9 | 0 | Common truth jets from HepMC: anti-kt R = 0.4 with fastjet on visible status-1 particles, B/C flavour labels (ghost and ΔR < 0.3 cone) | – | implementing |
+| T10 | 0 | Jet matching: `pair_id` through ΔR < 0.3 to the same truth jet, one-to-one | – | implementing |
+| T11 | 2 | Jet-level view and `build jets`, with the contents of D17 | T9, T10 | – |
+| T12 | 3 | Padded h5 export of the jet table, with masks and the paired flag | T11 | – |
+| T13 | 3 | Physics-closure table from the brief, on the test seed | T11 | – |
 
 ## Moved out of M1 on purpose
 

@@ -18,9 +18,10 @@ src/colviews/
     hepmc3.py                read_events for HepMC3
   links.py                   link resolution, no experiment knowledge
   pairing.py                 the manifest
+  truth.py                   common truth, computed once from HepMC
   views/events.py            event-level view
   writers/parquet.py         Parquet output and provenance metadata
-  cli.py                     colviews convert | pair | build events | validate | info
+  cli.py                     colviews convert | pair | build truth | build events | validate | info
 ```
 
 Experiment-specific names and units live only in `schemas/` and in the `sources/` module of that experiment.
@@ -118,6 +119,7 @@ A shallow-copy field becomes the column `<prefix>_<field>` on the collection, he
 <out>/<sample>/manifest.parquet
 <out>/<sample>/pairing_report.json
 <out>/<sample>/<source>/seed<N>.parquet
+<out>/<sample>/truth/seed<N>.parquet
 <out>/<sample>/views/events/seed<N>.parquet
 ```
 

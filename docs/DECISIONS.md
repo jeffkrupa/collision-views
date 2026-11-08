@@ -156,3 +156,45 @@ or a copy elsewhere (35 MB in total).
 **Production μ (answer to the brief's check).** ATLAS μ is fixed per lumi block in all 200 of the ttbar seeds sampled. 194
 seeds have two lumi blocks of 50 events each, 6 have one of 100; the sample's μ runs from 0.5 to 56.5. Over all 4,000 NERSC
 seeds, the earlier production report (`pu_report_final.txt`) gives ⟨μ⟩ = 23.63, following the run-284500 MC20a profile.
+
+## Made after the M1 report (2026-11-08)
+
+The numbers here are one-off counts on the test seed (100 events), not from reviewed code. ATLAS
+`AntiKt4TruthDressedWZJets` stand in for the common HepMC truth jets, which do not exist yet, so the matching numbers will
+move a little.
+
+**D16. The jet level comes first.** Lead's decision; collaborators are not being polled. The paired-jet table is built next
+and the particle-level tables follow it, so the brief's three levels all stand. With the contents of D17, jets above 20 GeV
+take about 34 kB/event (17 GB per 500k) against 272 kB (136 GB) for the per-event files, which stay as the input. Only 14 %
+of ATLAS flow elements and 8 % of CMS PF candidates are in those jets, so event-wide studies need the per-event files.
+
+**D17. What a jet carries, and the storage choices left open by D8.** Lead accepted the recommendations.
+- Links wherever they exist: ATLAS constituents, ghost tracks, flow element → track and → topo-cluster; CMS `JetPFCands`.
+- Everything else within ΔR < 0.4 of the jet axis, with an `is_constituent` flag. The links already exclude pile-up-suppressed
+  particles (100 % of ATLAS charged constituents are PV-matched; CMS jets are CHS). Keeping them adds 3–4 particles per jet and
+  8 % in size. The per-event files keep the full lists.
+- CMS `Track` and `PFCluster` by ΔR < 0.4 (about 15 of each per jet), marked as ΔR-associated because ATLAS's are links.
+- float32. At this size nothing forces float16, which zeroed 88,115 non-zero values on the test seed.
+- AK4 only. Above 200 GeV there are about 0.23 large jets per event; ATLAS large-R and CMS AK8 have different radii and stored
+  thresholds (100 and 172 GeV), and CMS has no AK8 constituent table. Boosted jets would be reclustered at one radius later.
+
+**D18. Parquet stays the store; the padded h5 export of the jet table moves forward from M3.** Lead's decision.
+
+**D19. Selection: truth jet pT > 20 GeV, no cut on the reco partner.** Lead's decision. A reco threshold would otherwise shape
+the paired sample. There is no η cut.
+
+**D20. One row per jet per side, joined by `pair_id`.** Lead confirmed. `pair_id` is the position of the truth jet in the
+event's truth-jet list, so (seed, event_number, pair_id) is the join key. A jet with a partner on only one side keeps its row.
+Paired loading and the paired h5 use complete triplets only; single-detector use takes every row. Reco jets above 20 GeV with no
+selected truth partner are kept with `pair_id = -1` (ATLAS 0.73, CMS 1.02 per event); those below 20 GeV are not kept (2.33 and
+1.27 per event). Matching is one-to-one, closest pair first. Of 558 truth jets, 541 have both partners, 15 ATLAS only, 1 CMS
+only, 1 neither; 13 of the 15 are below 28 GeV, so paired training loses about 3 %, mostly at the low-pT edge.
+
+**D21. Common truth jets: the definitions the brief leaves open.**
+- Visible means status 1 except neutrinos (|pdgId| 12, 14, 16). Muons are visible.
+- A weakly decaying B (C) hadron is a hadron containing a bottom (charm) quark with no hadron of the same flavour among its
+  direct children. Only those with pT > 5 GeV count.
+- A jet's label is 5 if it has at least one such B hadron, otherwise 4 if it has a C hadron, otherwise 0.
+- Ghost label: the hadrons enter the clustering with momentum scaled by 1e-18. Cone label: each hadron goes to its nearest truth
+  jet if that is within ΔR < 0.3, as in ATLAS's `HadronConeExclTruthLabelID`.
+- Truth jets are stored above 20 GeV (D19), sorted by decreasing pT. R = 1.0 is not built, since M2 is AK4 only (D17).
