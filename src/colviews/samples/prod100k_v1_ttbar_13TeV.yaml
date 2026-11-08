@@ -1,0 +1,9 @@
+name: prod100k_v1_ttbar_13TeV    # must equal the file name; names the output directory
+sample: ttbar_13TeV
+production: prod100k_v1
+seed_directory: "seed{seed}"
+provenance_file: PROVENANCE
+sources:
+  hepmc3: gen/events.hepmc3.gz
+  atlas_physlite: atlas/DAOD_PHYSLITE.out.pool.root
+  cms_nano: cms/step6_nano.root

@@ -16,10 +16,14 @@ dependencies = [
     "pyhepmc==2.16.1",
     "PyYAML==6.0.2",
     "fsspec-xrootd==0.5.5",
+    "pandas==2.2.3",
 ]
 
 [project.optional-dependencies]
 test = ["pytest==9.0.3"]
+
+[project.scripts]
+colviews = "colviews.cli:main"
 
 [tool.setuptools.dynamic]
 version = { attr = "colviews.__version__" }

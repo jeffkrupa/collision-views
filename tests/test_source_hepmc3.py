@@ -1,6 +1,7 @@
 """The HepMC3 reader on the test seed's gen/events.hepmc3.gz: verified facts of docs/BRIEF.md and reader behaviour."""
 
 import dataclasses
+import gzip
 from fnmatch import fnmatch
 from pathlib import Path
 
@@ -340,3 +341,57 @@ def test_colour_flow_tags_are_skipped_only_through_the_ignore_rule(tmp_path, sch
     assert len(chunk) == 1
     with pytest.raises(ValueError, match="flow1"):
         list(read_events(str(path), dataclasses.replace(schema, ignore=()), step_size=10))
+
+
+# An input that did not end cleanly raises, instead of reading as a shorter file.
+
+END_OF_LISTING = b"HepMC::Asciiv3-END_EVENT_LISTING"
+
+
+def _complete_listing(tmp_path: Path) -> bytes:
+    """The text of a complete one-event HepMC3 file, with its end-of-listing line, as pyhepmc writes it."""
+    path = tmp_path / "complete.hepmc3"
+    _write_two_particle_event(path, pyhepmc.Units.GEV, pyhepmc.Units.MM)
+    listing = path.read_bytes()
+    assert END_OF_LISTING in listing
+    return listing
+
+
+def _assert_rejected(path: Path, content: bytes, schema) -> None:
+    path.write_bytes(content)
+    with pytest.raises(ValueError, match="truncated or corrupt"):
+        list(read_events(str(path), schema, step_size=10))
+
+
+@pytest.mark.parametrize("n_bytes_kept", [100, 5_000, 4_000_000], ids=["in the header", "before an event", "mid-file"])
+def test_truncated_gzip_raises(tmp_path, hepmc_path, schema, n_bytes_kept):
+    _assert_rejected(tmp_path / "events.hepmc3.gz", Path(hepmc_path).read_bytes()[:n_bytes_kept], schema)
+
+
+def test_complete_small_gzip_is_accepted(tmp_path, schema):
+    path = tmp_path / "complete.hepmc3.gz"
+    path.write_bytes(gzip.compress(_complete_listing(tmp_path)))
+    assert len(next(read_events(str(path), schema, step_size=10))) == 1
+
+
+def test_gzip_that_lost_only_its_trailer_raises(tmp_path, schema):
+    complete = gzip.compress(_complete_listing(tmp_path))
+    _assert_rejected(tmp_path / "events.hepmc3.gz", complete[:-1], schema)
+
+
+def test_gzip_with_a_bad_checksum_raises(tmp_path, schema):
+    complete = bytearray(gzip.compress(_complete_listing(tmp_path)))
+    complete[-6] ^= 0xFF  # inside the CRC-32 of the trailer
+    _assert_rejected(tmp_path / "events.hepmc3.gz", bytes(complete), schema)
+
+
+def test_valid_gzip_of_a_cut_listing_raises(tmp_path, schema):
+    """What `gzip -c` makes of a generator's output when the generator died: the gzip layer is perfectly valid."""
+    listing = _complete_listing(tmp_path)
+    cut_before_the_last_line = listing[: listing.rfind(END_OF_LISTING)]
+    _assert_rejected(tmp_path / "events.hepmc3.gz", gzip.compress(cut_before_the_last_line), schema)
+
+
+def test_plain_file_without_the_end_of_listing_line_raises(tmp_path, schema):
+    listing = _complete_listing(tmp_path)
+    _assert_rejected(tmp_path / "events.hepmc3", listing[: listing.rfind(END_OF_LISTING)], schema)
