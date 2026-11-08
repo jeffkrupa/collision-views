@@ -29,7 +29,9 @@ _MET_TERMS = {
 
 _PRIMARY_VERTEX = 1  # xAOD::VxType::PriVtx, the reconstructed hard-scatter vertex
 _PILEUP_VERTEX = 3  # xAOD::VxType::PileUp
-_DUMMY_VERTEX = 0  # xAOD::VxType::NoVtx, the placeholder closing PrimaryVertices, a copy of the primary vertex position
+# xAOD::VxType::NoVtx, the placeholder closing PrimaryVertices. Its position is a copy of the primary vertex, or of the
+# beam spot in an event without one.
+_DUMMY_VERTEX = 0
 
 _NAN = np.float32(np.nan)
 
@@ -209,8 +211,8 @@ def _codes_to_nan(columns: Mapping[str, ak.Array]) -> dict[str, ak.Array]:
     """The collections in which PHYSLITE stores a code for "no value", with NaN in its place (docs/DECISIONS.md, D14).
 
     cssk_eta and cssk_phi of a neutral flow element the constituent subtraction removed entirely (CSWeight 0) are stored
-    as 0; one removed only by SoftKiller keeps its direction. x, y, z of the dummy vertex (vertexType 0) copy the
-    primary vertex. `raw` is left as stored.
+    as 0; one removed only by SoftKiller keeps its direction. x, y, z of the dummy vertex (vertexType 0) are a copy of
+    the primary vertex, or of the beam spot in an event without one. `raw` is left as stored.
     """
     neutral, vertex = columns["flow_element_neutral"], columns["vertex"]
     return {

@@ -119,7 +119,8 @@ collections:
   vertex:
     container: PrimaryVertices
     fields:
-      # x, y, z are NaN for the dummy vertex, vertexType 0 (file: a copy of the primary vertex position)
+      # x, y, z are NaN for the dummy vertex, vertexType 0 (file: a copy of the primary vertex position, or of the beam
+      # spot in an event without one)
       x: {branch: x, unit: length}
       y: {branch: y, unit: length}
       z: {branch: z, unit: length}
