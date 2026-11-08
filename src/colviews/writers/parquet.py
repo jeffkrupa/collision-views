@@ -13,25 +13,54 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from colviews import __version__
-from colviews.samples import SampleConfig
+from colviews.samples import GenerationProvenance, SampleConfig
 
 # awkward keeps its own schema description under this prefix, which ak.from_parquet reads back.
 _AWKWARD_METADATA_PREFIX = b"ak:"
 
 
-def provenance_metadata(config: SampleConfig, seed: int, generation_commit: str, input_file: str) -> dict[str, str]:
-    """Key-value metadata of docs/DESIGN.md, plus colviews.input_file, which is stored as given.
+def provenance_metadata(
+    config: SampleConfig, seed: int, generation: GenerationProvenance, input_file: str
+) -> dict[str, str]:
+    """Key-value metadata of a per-seed file: that of docs/DESIGN.md, plus colviews.generation_uncommitted (the seed's
+    uncommitted changes, empty when clean) and colviews.input_file, which is stored as given.
 
     `colviews convert` passes the input's path relative to the seed directory, so that outputs do not depend on where
     the input happened to be staged.
     """
     return {
         "colviews.production": config.production,
-        "colviews.generation_commit": generation_commit,
+        "colviews.generation_commit": generation.commit,
+        "colviews.generation_uncommitted": generation.uncommitted,
         "colviews.sample": config.sample,
         "colviews.seed": str(seed),
         "colviews.version": __version__,
         "colviews.input_file": input_file,
+    }
+
+
+def manifest_provenance_metadata(config: SampleConfig, converted_files: Iterable[Path]) -> dict[str, str]:
+    """Key-value metadata of manifest.parquet, which covers many seeds and so has no colviews.seed.
+
+    From the converted files' own metadata: colviews.generation_commit is their sorted unique commits, comma-joined, and
+    colviews.generation_uncommitted is non-empty if any seed came from a dirty tree, holding those seeds sorted and
+    comma-joined; the changes themselves are in those seeds' files. Raises ValueError naming a file without these keys.
+    """
+    commits, dirty_seeds = set(), set()
+    for path in converted_files:
+        file_metadata = read_file_metadata(path)
+        try:
+            commits.add(file_metadata["colviews.generation_commit"])
+            if file_metadata["colviews.generation_uncommitted"]:
+                dirty_seeds.add(int(file_metadata["colviews.seed"]))
+        except KeyError as error:
+            raise ValueError(f"{path}: no provenance key {error}") from error
+    return {
+        "colviews.production": config.production,
+        "colviews.generation_commit": ",".join(sorted(commits)),
+        "colviews.generation_uncommitted": ",".join(map(str, sorted(dirty_seeds))),
+        "colviews.sample": config.sample,
+        "colviews.version": __version__,
     }
 
 

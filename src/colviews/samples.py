@@ -16,8 +16,16 @@ class SampleConfig:
     sample: str  # e.g. ttbar_13TeV
     production: str  # e.g. prod100k_v1
     seed_directory: str  # directory of one seed under the input base, with {seed} standing for the seed number
-    provenance_file: str  # the file holding the generation commit, relative to a seed directory
+    provenance_file: str  # the file recording the code that generated the seed, relative to a seed directory
     sources: dict[str, str]  # source name -> file path relative to a seed directory
+
+
+@dataclass(frozen=True)
+class GenerationProvenance:
+    """The multidetector-dataset code that generated a seed, as its PROVENANCE file records it."""
+
+    commit: str
+    uncommitted: str  # the `git status --short` lines of the generating checkout, newline-joined; empty when clean
 
 
 def load_sample(name: str) -> SampleConfig:
@@ -50,17 +58,23 @@ def find_seeds(input_base: Path, config: SampleConfig) -> list[int]:
     return sorted(int(match[1]) for entry, match in matches if match and entry.is_dir())
 
 
-def read_generation_commit(seed_directory: Path, config: SampleConfig) -> str:
-    """The multidetector-dataset commit from the seed's PROVENANCE file. Raises ValueError if absent.
+def read_generation_provenance(seed_directory: Path, config: SampleConfig) -> GenerationProvenance:
+    """The multidetector-dataset commit and uncommitted changes from the seed's PROVENANCE file.
 
-    Absent means that the file does not exist or that it has no `commit: <hash>` line.
+    The `uncommitted:` field is every non-blank line after it, kept as written: the leading space of a `git status
+    --short` code is part of the code. A seed whose field is absent would look clean, so that is an error. Raises
+    ValueError if the file is absent or has no `commit: <hash>` line or no `uncommitted:` line.
     """
     path = seed_directory / config.provenance_file
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError as error:
         raise ValueError(f"{path}: provenance file is absent") from error
-    match = re.search(r"^commit:\s*([0-9a-f]+)\s*$", text, re.MULTILINE)
-    if match is None:
+    commit = re.search(r"^commit:\s*([0-9a-f]+)\s*$", text, re.MULTILINE)
+    if commit is None:
         raise ValueError(f"{path}: no 'commit: <hash>' line")
-    return match[1]
+    lines = text.splitlines()
+    if "uncommitted:" not in lines:
+        raise ValueError(f"{path}: no 'uncommitted:' line")
+    changes = [line for line in lines[lines.index("uncommitted:") + 1 :] if line.strip()]
+    return GenerationProvenance(commit[1], "\n".join(changes))

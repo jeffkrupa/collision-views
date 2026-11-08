@@ -5,12 +5,15 @@ re-sorted (D7), so the position of an event in a file is its entry in the input 
 """
 
 import json
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+
+from colviews.samples import SampleConfig
+from colviews.writers.parquet import manifest_provenance_metadata
 
 EventKey = tuple[int, int]  # (seed, event_number)
 
@@ -31,9 +34,14 @@ class PairingReport:
         return self.n_paired > 0 and not any(self.missing.values()) and not any(self.duplicates.values())
 
 
+def _converted_files(sample_directory: Path, source: str) -> list[Path]:
+    """A source's converted files, in file name order."""
+    return sorted((sample_directory / source).glob("seed*.parquet"))
+
+
 def _source_rows(sample_directory: Path, source: str) -> Iterator[tuple[EventKey, str, int]]:
     """Each row of a source's files as (key, file relative to the sample directory, row in that file)."""
-    for path in sorted((sample_directory / source).glob("seed*.parquet")):
+    for path in _converted_files(sample_directory, source):
         columns = pq.read_table(path, columns=["seed", "event_number"])
         file = path.relative_to(sample_directory).as_posix()
         keys = zip(columns["seed"].to_pylist(), columns["event_number"].to_pylist())
@@ -41,15 +49,17 @@ def _source_rows(sample_directory: Path, source: str) -> Iterator[tuple[EventKey
             yield key, file, row
 
 
-def build_manifest(sample_directory: Path, sources: Sequence[str]) -> tuple[pa.Table, PairingReport]:
-    """Join the converted sources on (seed, event_number). One row per key, sorted by key, with columns seed,
+def build_manifest(sample_directory: Path, config: SampleConfig) -> tuple[pa.Table, PairingReport]:
+    """Join the sample's converted sources on (seed, event_number). One row per key, sorted by key, with columns seed,
     event_number, paired (bool), and for each source <source>_file (path relative to the sample directory) and
     <source>_entry (row in that file, which is the entry in the input file; -1 when absent). A duplicated key is not
     paired.
 
     <source>_file is null when the key is absent from that source. A duplicated key points at its first row, in file
-    name order and then row order. A source with no files counts as holding no keys.
+    name order and then row order. A source with no files counts as holding no keys. The table's schema metadata is
+    the manifest's provenance (see manifest_provenance_metadata), which raises ValueError for a file lacking its own.
     """
+    sources = tuple(config.sources)
     located: dict[str, dict[EventKey, tuple[str, int]]] = {source: {} for source in sources}
     repeated: dict[str, set[EventKey]] = {source: set() for source in sources}
     n_events = dict.fromkeys(sources, 0)
@@ -77,13 +87,14 @@ def build_manifest(sample_directory: Path, sources: Sequence[str]) -> tuple[pa.T
         columns[f"{source}_entry"] = pa.array([entry for _, entry in locations], pa.int64())
 
     report = PairingReport(
-        sources=tuple(sources),
+        sources=sources,
         n_events=n_events,
         n_paired=sum(paired),
         missing=missing,
         duplicates={source: sorted(repeated[source]) for source in sources},
     )
-    return pa.table(columns), report
+    converted_files = [path for source in sources for path in _converted_files(sample_directory, source)]
+    return pa.table(columns, metadata=manifest_provenance_metadata(config, converted_files)), report
 
 
 def write_manifest(sample_directory: Path, manifest: pa.Table, report: PairingReport) -> None:

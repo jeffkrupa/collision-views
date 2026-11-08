@@ -9,7 +9,7 @@ import awkward as ak
 import numpy as np
 
 from colviews.pairing import EventKey, build_manifest, write_manifest
-from colviews.samples import SampleConfig, find_seeds, load_sample, read_generation_commit
+from colviews.samples import SampleConfig, find_seeds, load_sample, read_generation_provenance
 from colviews.schema import load_schema
 from colviews.sources import READERS
 from colviews.writers.parquet import provenance_metadata, write_chunks
@@ -35,7 +35,7 @@ def _convert_seed(config: SampleConfig, seed: int, input_base: Path, out: Path, 
         if output.exists():
             _log(f"skipped {output}: already exists")
             continue
-        metadata = provenance_metadata(config, seed, read_generation_commit(seed_directory, config), input_file)
+        metadata = provenance_metadata(config, seed, read_generation_provenance(seed_directory, config), input_file)
         chunks = READERS[source](str(seed_directory / input_file), load_schema(source), step_size)
         n_events = write_chunks(_with_seed(chunks, seed), output, metadata)
         _log(f"wrote {output}: {n_events} events")
@@ -62,7 +62,7 @@ def _log_keys(description: str, keys: Sequence[EventKey]) -> None:
 def _run_pair(args: argparse.Namespace) -> int:
     config = load_sample(args.sample)
     sample_directory = args.out / config.name
-    manifest, report = build_manifest(sample_directory, list(config.sources))
+    manifest, report = build_manifest(sample_directory, config)
     write_manifest(sample_directory, manifest, report)
 
     _log(f"{config.name}: {report.n_paired} of {manifest.num_rows} events paired")

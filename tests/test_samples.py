@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from colviews import samples
-from colviews.samples import SampleConfig, find_seeds, load_sample, read_generation_commit
+from colviews.samples import GenerationProvenance, SampleConfig, find_seeds, load_sample, read_generation_provenance
 
 SAMPLE_NAME = "prod100k_v1_ttbar_13TeV"
 TEST_SEED = 1001341
@@ -102,20 +102,37 @@ def test_find_seeds_follows_the_config_pattern(tmp_path, config):
     assert find_seeds(tmp_path, replace(config, seed_directory="run.{seed}_out")) == [5]
 
 
-def test_generation_commit_of_the_test_seed(testdata, config):
-    assert read_generation_commit(testdata, config) == TEST_SEED_COMMIT
+def test_generation_provenance_of_the_test_seed_is_clean(testdata, config):
+    assert read_generation_provenance(testdata, config) == GenerationProvenance(TEST_SEED_COMMIT, "")
+
+
+def test_uncommitted_changes_are_read_as_written(tmp_path, config):
+    """The layout of multidetector-dataset/condor/make_tarball.sh (5823182): `git status --short` after the key."""
+    (tmp_path / config.provenance_file).write_text(
+        "commit: abc123\ndate: 2026-11-05T21:31:12Z\nuncommitted:\n M scripts/run.py\n?? notes.txt\n\n",
+        encoding="utf-8",
+    )
+    assert read_generation_provenance(tmp_path, config) == GenerationProvenance(
+        "abc123", " M scripts/run.py\n?? notes.txt"
+    )
 
 
 def test_missing_provenance_raises_value_error(tmp_path, config):
     with pytest.raises(ValueError, match="absent"):
-        read_generation_commit(tmp_path, config)
+        read_generation_provenance(tmp_path, config)
 
 
 @pytest.mark.parametrize(
     "text",
-    ["date: 2026-11-05T21:31:12Z\nuncommitted:\n", "commit:\nuncommitted:\n", "commit: not a hash\n"],
+    ["date: 2026-11-05T21:31:12Z\nuncommitted:\n", "commit:\nuncommitted:\n", "commit: not a hash\nuncommitted:\n"],
 )
 def test_provenance_without_a_commit_raises_value_error(tmp_path, config, text):
     (tmp_path / config.provenance_file).write_text(text, encoding="utf-8")
-    with pytest.raises(ValueError, match="commit"):
-        read_generation_commit(tmp_path, config)
+    with pytest.raises(ValueError, match="no 'commit: <hash>' line"):
+        read_generation_provenance(tmp_path, config)
+
+
+def test_provenance_without_the_uncommitted_field_raises_rather_than_looking_clean(tmp_path, config):
+    (tmp_path / config.provenance_file).write_text("commit: abc123\ndate: 2026-11-05T21:31:12Z\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="no 'uncommitted:' line"):
+        read_generation_provenance(tmp_path, config)

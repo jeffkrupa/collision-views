@@ -8,7 +8,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from colviews import __version__
-from colviews.samples import SampleConfig
+from colviews.samples import GenerationProvenance, SampleConfig
 from colviews.writers.parquet import provenance_metadata, read_file_metadata, write_chunks
 
 METADATA = {"colviews.production": "prod100k_v1", "colviews.seed": "7"}
@@ -165,9 +165,11 @@ def test_provenance_metadata():
         provenance_file="PROVENANCE",
         sources={},
     )
-    assert provenance_metadata(config, 1001341, "abc123", "gen/events.hepmc3.gz") == {
+    generation = GenerationProvenance("abc123", " M scripts/run.py")
+    assert provenance_metadata(config, 1001341, generation, "gen/events.hepmc3.gz") == {
         "colviews.production": "prod100k_v1",
         "colviews.generation_commit": "abc123",
+        "colviews.generation_uncommitted": " M scripts/run.py",
         "colviews.sample": "ttbar_13TeV",
         "colviews.seed": "1001341",
         "colviews.version": __version__,

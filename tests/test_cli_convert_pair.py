@@ -138,11 +138,42 @@ def test_provenance_metadata(converted, source):
     assert read_file_metadata(_output_file(converted, source)) == {
         "colviews.production": "prod100k_v1",
         "colviews.generation_commit": PROVENANCE_COMMIT,
+        "colviews.generation_uncommitted": "",  # the test seed came from a clean tree
         "colviews.sample": "ttbar_13TeV",
         "colviews.seed": str(SEED),
         "colviews.version": __version__,
         "colviews.input_file": config.sources[source],
     }
+
+
+def test_manifest_provenance_metadata(converted, manifest):
+    assert read_file_metadata(converted / SAMPLE_NAME / "manifest.parquet") == {
+        "colviews.production": "prod100k_v1",
+        "colviews.generation_commit": PROVENANCE_COMMIT,
+        "colviews.generation_uncommitted": "",
+        "colviews.sample": "ttbar_13TeV",
+        "colviews.version": __version__,
+    }
+
+
+def test_seed_from_a_dirty_tree_is_recorded_on_every_file_and_on_the_manifest(testdata, tmp_path):
+    """The real inputs, with a PROVENANCE file as multidetector-dataset's make_tarball.sh writes it for a dirty tree."""
+    seed_directory = tmp_path / "input" / f"seed{SEED}"
+    seed_directory.mkdir(parents=True)
+    for name in ("gen", "atlas", "cms"):
+        (seed_directory / name).symlink_to(testdata / name)
+    (seed_directory / "PROVENANCE").write_text(
+        f"commit: {PROVENANCE_COMMIT}\ndate: 2026-11-05T21:31:12Z\nuncommitted:\n M scripts/run.py\n?? notes.txt\n"
+    )
+    out = tmp_path / "out"
+
+    assert main(["convert", SAMPLE_NAME, "--input-base", str(seed_directory.parent), "--out", str(out)]) == 0
+    assert main(["pair", SAMPLE_NAME, "--out", str(out)]) == 0
+
+    for source in SOURCES:
+        metadata = read_file_metadata(_output_file(out, source))
+        assert metadata["colviews.generation_uncommitted"] == " M scripts/run.py\n?? notes.txt"
+    assert read_file_metadata(out / SAMPLE_NAME / "manifest.parquet")["colviews.generation_uncommitted"] == str(SEED)
 
 
 def test_two_runs_give_byte_identical_files(testdata, converted, tmp_path):
