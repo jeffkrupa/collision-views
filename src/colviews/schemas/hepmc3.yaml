@@ -1,0 +1,34 @@
+# HepMC3 generator record, read with pyhepmc. Each `branch` names the pyhepmc attribute the column comes from.
+source: hepmc3
+tree: null
+event_number: null
+units: {energy: GeV, length: mm}
+event:
+  fields:
+    weight: {branch: weights, unit: none}  # the first event weight
+collections:
+  particle:
+    container: particles
+    fields:
+      pdg_id: {branch: pid, unit: none}
+      status: {branch: status, unit: none}
+      px: {branch: px, unit: energy}
+      py: {branch: py, unit: energy}
+      pz: {branch: pz, unit: energy}
+      energy: {branch: e, unit: energy}
+      mass: {branch: generated_mass, unit: energy}
+      pt: {branch: momentum.pt, unit: energy}
+      eta: {branch: momentum.eta, unit: none}
+      phi: {branch: momentum.phi, unit: none}
+      production_vertex_index: {branch: production_vertex, unit: none}
+      end_vertex_index: {branch: end_vertex, unit: none}
+  vertex:
+    container: vertices
+    fields:
+      x: {branch: x, unit: length}
+      y: {branch: y, unit: length}
+      z: {branch: z, unit: length}
+      t: {branch: t, unit: length}  # HepMC stores c*t
+ignore:
+  - pattern: "flow[0-9]"
+    reason: "per-particle QCD colour-flow tags, held as text on about half the particles; no view uses them"
