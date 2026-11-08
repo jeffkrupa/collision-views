@@ -33,11 +33,6 @@ _DUMMY_VERTEX = 0  # xAOD::VxType::NoVtx, the placeholder closing PrimaryVertice
 
 _NAN = np.float32(np.nan)
 
-# A fixed output of GN2v00, identical to float32 precision on jets of any pT and eta although both are inputs of the
-# network, so it says nothing about the jet. On the test file: 118 of 862 jets, 99 of them without any ghost track.
-# These are the exact float32 values of that file; a different GN2 training would need its own.
-_GN2V00_NO_OUTPUT = {"gn2v00_pb": 0.2086804360151291, "gn2v00_pc": 0.06608721613883972, "gn2v00_pu": 0.7252323627471924}
-
 
 def member_branches(all_branches: Sequence[str], container: str | None) -> dict[str, str]:
     """The MemberLookup for PHYSLITE: <C>Aux. static members (uproot key `<C>Aux./<C>Aux.<v>`) and <C>AuxDyn.<v>.
@@ -215,18 +210,12 @@ def _codes_to_nan(columns: Mapping[str, ak.Array]) -> dict[str, ak.Array]:
 
     cssk_eta and cssk_phi of a neutral flow element the constituent subtraction removed entirely (CSWeight 0) are stored
     as 0; one removed only by SoftKiller keeps its direction. x, y, z of the dummy vertex (vertexType 0) copy the
-    primary vertex. gn2v00_* are NaN where they equal the fixed _GN2V00_NO_OUTPUT. `raw` is left as stored.
+    primary vertex. `raw` is left as stored.
     """
-    neutral, vertex, btagging = columns["flow_element_neutral"], columns["vertex"], columns["btagging"]
-    gn2v00_has_no_output = (
-        (btagging.gn2v00_pb == _GN2V00_NO_OUTPUT["gn2v00_pb"])
-        & (btagging.gn2v00_pc == _GN2V00_NO_OUTPUT["gn2v00_pc"])
-        & (btagging.gn2v00_pu == _GN2V00_NO_OUTPUT["gn2v00_pu"])
-    )
+    neutral, vertex = columns["flow_element_neutral"], columns["vertex"]
     return {
         "flow_element_neutral": _nan_where(neutral, neutral.cssk_cs_weight == 0, ("cssk_eta", "cssk_phi")),
         "vertex": _nan_where(vertex, vertex.vertex_type == _DUMMY_VERTEX, ("x", "y", "z")),
-        "btagging": _nan_where(btagging, gn2v00_has_no_output, tuple(_GN2V00_NO_OUTPUT)),
     }
 
 

@@ -107,7 +107,8 @@ collections:
   btagging:
     container: BTagging_AntiKt4EMPFlow
     fields:
-      # gn2v00_* are NaN where the network gave its one fixed output (118 of 862 jets in the test file)
+      # On the test seed, 118 of 862 jets carry one identical GN2v00 triple (99 of those 118 have no ghost tracks).
+      # These are ATLAS's own tagger outputs, kept as stored.
       gn2v00_pb: {branch: GN2v00_pb, unit: none}
       gn2v00_pc: {branch: GN2v00_pc, unit: none}
       gn2v00_pu: {branch: GN2v00_pu, unit: none}

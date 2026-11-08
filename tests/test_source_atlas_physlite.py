@@ -157,7 +157,6 @@ def test_lengths_are_unchanged(events: ak.Array, tree: uproot.TTree, collection:
         (lambda e: e.event.met_truth_phi, "float32"),
         (lambda e: e.flow_element_neutral.cssk_eta, "float32"),
         (lambda e: e.vertex.z, "float32"),
-        (lambda e: e.btagging.gn2v00_pb, "float32"),
         (lambda e: e.event.n_vertices, "int32"),
     ],
 )
@@ -324,18 +323,14 @@ def test_shallow_copy_member_without_a_global_counterpart_cannot_fall_back(
 # Physics facts of docs/BRIEF.md
 
 
-def test_gn2v00_scores_are_nan_only_for_its_fixed_no_output_triple(events: ak.Array, tree: uproot.TTree) -> None:
+def test_gn2v00_scores_equal_the_raw_branches_for_every_jet(events: ak.Array, tree: uproot.TTree) -> None:
     btagging = events.btagging
-    stored = {name: raw(tree, f"BTagging_AntiKt4EMPFlowAuxDyn.GN2v00_{name}") for name in ("pb", "pc", "pu")}
-    triples = Counter(zip(*(ak.to_list(ak.flatten(column)) for column in stored.values())))
-    (code, n_jets), (_, n_next) = triples.most_common(2)
-    has_no_output = (stored["pb"] == code[0]) & (stored["pc"] == code[1]) & (stored["pu"] == code[2])
-
-    assert (n_jets, n_next) == (118, 1)
     for name in ("pb", "pc", "pu"):
-        assert ak.all(np.isnan(btagging[f"gn2v00_{name}"]) == has_no_output)
-        assert ak.all(btagging[f"gn2v00_{name}"][~has_no_output] == stored[name][~has_no_output])
-    assert not ak.any(np.isnan(btagging.dl1dv01_pb))
+        assert ak.all(btagging[f"gn2v00_{name}"] == raw(tree, f"BTagging_AntiKt4EMPFlowAuxDyn.GN2v00_{name}"))
+
+    # That includes the jets sharing one identical triple, which stay as ATLAS stored them.
+    triples = Counter(zip(*(ak.to_list(ak.flatten(btagging[f"gn2v00_{name}"])) for name in ("pb", "pc", "pu"))))
+    assert triples.most_common(1)[0][1] == 118
 
 
 def test_no_charged_flow_element_above_100_gev(events: ak.Array) -> None:
