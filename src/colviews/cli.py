@@ -1,5 +1,6 @@
 """The `colviews` command line: `convert` turns input files into per-source Parquet, `pair` builds the manifest,
-`build events` writes the event-level view, `validate` checks a sample's output, and `info` describes one input file."""
+`build truth` writes the common truth jets, `build events` writes the event-level view, `validate` checks a sample's
+output, and `info` describes one input file."""
 
 import argparse
 import sys
@@ -18,6 +19,7 @@ from colviews.samples import GenerationProvenance, SampleConfig, find_seeds, loa
 from colviews.schema import load_schema
 from colviews.sources import READERS
 from colviews.sources.atlas_eventformat import read_key_map
+from colviews.truth import build_truth_jets
 from colviews.validate import validate_sample
 from colviews.views.events import EventViewConfig, build_event_view, load_event_view_config
 from colviews.writers.parquet import provenance_metadata, read_file_metadata, write_chunks
@@ -151,6 +153,40 @@ def _run_build_events(args: argparse.Namespace) -> int:
     return 0
 
 
+def _build_seed_truth(config: SampleConfig, sample_directory: Path, hepmc_file: Path) -> None:
+    """Write truth/seed<N>.parquet from one converted HepMC file, unless it already exists.
+
+    One row per event in the input's order. The file's input_file provenance names the converted HepMC file, relative
+    to the sample directory.
+    """
+    output = sample_directory / "truth" / hepmc_file.name
+    if output.exists():
+        _log(f"skipped {output}: already exists")
+        return
+    seed = int(hepmc_file.stem.removeprefix("seed"))
+    generation = _generation_of_converted_files([hepmc_file])
+    metadata = provenance_metadata(config, seed, generation, hepmc_file.relative_to(sample_directory).as_posix())
+    events = ak.from_parquet(hepmc_file, columns=["seed", "event_number", "particle"])
+    truth = ak.zip(
+        {"seed": events.seed, "event_number": events.event_number, "truth_jet": build_truth_jets(events.particle)},
+        depth_limit=1,
+    )
+    n_events = write_chunks([truth], output, metadata)
+    _log(f"wrote {output}: {n_events} events")
+
+
+def _run_build_truth(args: argparse.Namespace) -> int:
+    config = load_sample(args.sample)
+    sample_directory = args.out / config.name
+    hepmc_files = sorted((sample_directory / "hepmc3").glob("seed*.parquet"))
+    if not hepmc_files:
+        _log(f"{sample_directory / 'hepmc3'}: no converted HepMC files (seed*.parquet); run `colviews convert` first")
+        return 1
+    for hepmc_file in hepmc_files:
+        _build_seed_truth(config, sample_directory, hepmc_file)
+    return 0
+
+
 def _run_validate(args: argparse.Namespace) -> int:
     config = load_sample(args.sample)
     problems = validate_sample(args.out / config.name, config)
@@ -220,6 +256,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     build = commands.add_parser("build", help="build a view from the paired, converted sources")
     view_kinds = build.add_subparsers(required=True)
+    truth = view_kinds.add_parser("truth", help="write the common truth jets from the converted HepMC events")
+    truth.add_argument("sample", help="sample config name (samples/<name>.yaml)")
+    truth.add_argument("--out", type=Path, required=True, help="output directory given to `convert`")
+    truth.set_defaults(run=_run_build_truth)
+
     events = view_kinds.add_parser("events", help="write the event-level view, one Parquet file per seed")
     events.add_argument("sample", help="sample config name (samples/<name>.yaml)")
     events.add_argument("--out", type=Path, required=True, help="output directory given to `convert`")
