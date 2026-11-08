@@ -187,14 +187,18 @@ the paired sample. There is no η cut.
 event's truth-jet list, so (seed, event_number, pair_id) is the join key. A jet with a partner on only one side keeps its row.
 Paired loading and the paired h5 use complete triplets only; single-detector use takes every row. Reco jets above 20 GeV with no
 selected truth partner are kept with `pair_id = -1` (ATLAS 0.73, CMS 1.02 per event); those below 20 GeV are not kept (2.33 and
-1.27 per event). Matching is one-to-one, closest pair first. Of 558 truth jets, 541 have both partners, 15 ATLAS only, 1 CMS
-only, 1 neither; 13 of the 15 are below 28 GeV, so paired training loses about 3 %, mostly at the low-pT edge.
+1.27 per event). Matching is one-to-one, closest pair first. Of 558 truth jets, 540 have both partners, 16 ATLAS only, 1 CMS
+only, 1 neither; 13 of the 16 are below 28 GeV, so paired training loses about 3 %, mostly at the low-pT edge.
 
 **D21. Common truth jets: the definitions the brief leaves open.**
 - Visible means status 1 except neutrinos (|pdgId| 12, 14, 16). Muons are visible.
 - A weakly decaying B (C) hadron is a hadron containing a bottom (charm) quark with no hadron of the same flavour among its
-  direct children. Only those with pT > 5 GeV count.
+  direct children. Quarkonia (J/ψ, χc, h_c, Υ and other mesons of a heavy quark and its own antiquark) are excluded, because
+  they do not decay weakly; `T9`'s review found them counted by the first wording of this rule (3 of 557 hadrons on the test
+  seed). Only hadrons with pT > 5 GeV count.
+  Excluding them changes one label on the test seed, a 24.9 GeV jet whose only heavy hadron is a J/ψ: 0 here, 4 in both
+  experiments' own labels.
 - A jet's label is 5 if it has at least one such B hadron, otherwise 4 if it has a C hadron, otherwise 0.
-- Ghost label: the hadrons enter the clustering with momentum scaled by 1e-18. Cone label: each hadron goes to its nearest truth
-  jet if that is within ΔR < 0.3, as in ATLAS's `HadronConeExclTruthLabelID`.
+- Ghost label: the hadrons enter the clustering with momentum scaled by 1e-18. Cone label: each hadron goes to its nearest stored
+  truth jet if that is within ΔR < 0.3, as in ATLAS's `HadronConeExclTruthLabelID`.
 - Truth jets are stored above 20 GeV (D19), sorted by decreasing pT. R = 1.0 is not built, since M2 is AK4 only (D17).

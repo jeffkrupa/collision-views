@@ -37,9 +37,9 @@ Status values: – (not specified), specified, implementing, in review, changes 
 
 | ID | Wave | Task | Depends on | Status |
 |---|---|---|---|---|
-| T9 | 0 | Common truth jets from HepMC: anti-kt R = 0.4 with fastjet on visible status-1 particles, B/C flavour labels (ghost and ΔR < 0.3 cone) | – | implementing |
-| T10 | 0 | Jet matching: `pair_id` through ΔR < 0.3 to the same truth jet, one-to-one | – | implementing |
-| T11 | 2 | Jet-level view and `build jets`, with the contents of D17 | T9, T10 | – |
+| T9 | 0 | Common truth jets from HepMC: anti-kt R = 0.4 with fastjet on visible status-1 particles, B/C flavour labels (ghost and ΔR < 0.3 cone) | – | merged (c2a900a) |
+| T10 | 0 | Jet matching: `pair_id` through ΔR < 0.3 to the same truth jet, one-to-one | – | merged (8394af8) |
+| T11 | 2 | Jet-level view and `build jets`, with the contents of D17 | T9, T10 | implementing |
 | T12 | 3 | Padded h5 export of the jet table, with masks and the paired flag | T11 | – |
 | T13 | 3 | Physics-closure table from the brief, on the test seed | T11 | – |
 
