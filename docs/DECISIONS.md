@@ -81,6 +81,20 @@ is in HepMC exactly. HepMC derives η itself, so its pT = 0 particles keep ±inf
 codes and structural absence, not inferred patterns: ATLAS's GN2 scores stay as stored, although 118 of 862 jets on the test
 seed share one identical triple (99 of them have no ghost tracks), because they are the tagger's own output.
 
+**D15. In an LCG view, pyarrow also comes from the wheel, because LCG_110's build has no zstd.**
+The suite first failed 24 tests and errored on 27 in LCG_110 with `Support for codec 'zstd' not built`, which the brief's
+output format requires. The official `pyarrow==24.0.0` wheel is the same version with the codec. With it and `pyhepmc`
+overlaid, all 532 tests on `main` pass in LCG_110 (Python 3.13.11, EL9 image). `LD_LIBRARY_PATH` must put the wheel's
+libraries first, or LCG's `libarrow` is loaded anyway:
+
+```
+source /cvmfs/sft.cern.ch/lcg/views/LCG_110/x86_64-el9-gcc14-opt/setup.sh
+python3 -m pip install --no-deps --target $OVERLAY pyhepmc==2.16.1 pyarrow==24.0.0
+export PYTHONPATH=<repo>/src:$OVERLAY:$PYTHONPATH LD_LIBRARY_PATH=$OVERLAY/pyarrow:$LD_LIBRARY_PATH
+```
+
+So two packages are layered on the view in M1 (`fastjet` joins them in M2), not one as D2 expected.
+
 ## Corrections to the brief
 
 The brief stays verbatim. Where a check showed one of its statements to be wrong, the correction is recorded here and
@@ -116,6 +130,17 @@ Measured by T6b: 1.641 over all 862 jets (maximum 3.10), for the Global charged 
 `JetConstitScaleMomentum_pt`. The brief's 1.73 appears only under a jet pT cut it does not state (1.734 at constit-scale
 pT > 20 GeV, 1.725 at jet pT > 25 GeV). Lead's decision (2026-11-08): the test pins 1.64 with no selection.
 
+**C7. CMS GenCands: the limit is |y| < 6, not |η| < 5.**
+The brief says GenCands = HepMC status-1 with |η| < 5, with 94 % matched and the rest at |η| > 5. Measured by T8: 94.56 %
+of HepMC status-1 particles have a GenCands partner, and 99.96 % of GenCands have a HepMC partner, so the brief's acceptance
+limit of at least 94 % is met by the HepMC → GenCands direction. |η| < 5 would select only 86.8 % of status-1. Of the 2,935
+unmatched HepMC particles, 2,915 are at |η| ≥ 6 and none between 5 and 6, matching the `PATPackedGenParticleProducer`
+maxRapidity documented in `multidetector-dataset/scripts/compare_events.py`. The other 20 are photons below 60 keV whose pT
+and η did not survive the packing.
+
+**"rms 46 mm" (no correction needed).** It is the standard deviation about the mean, 46.36 mm, which is ROOT's RMS and the
+same definition as the σz values in that sentence. The root mean square about zero would be 46.96 mm.
+
 ## Open questions for the lead (full list goes in the M1 report)
 
 **Q1. The low-pT muon fix cannot be reproduced from this production as it stands.**
@@ -127,3 +152,7 @@ missing leptons; this is an input to that decision.
 **Q2. CI needs a home for the test files.**
 The brief says tests run on the four files in CI, but GitHub runners cannot read them without an EOS token as a secret
 or a copy elsewhere (35 MB in total).
+
+**Production μ (answer to the brief's check).** ATLAS μ is fixed per lumi block in all 200 of the ttbar seeds sampled. 194
+seeds have two lumi blocks of 50 events each, 6 have one of 100; the sample's μ runs from 0.5 to 56.5. Over all 4,000 NERSC
+seeds, the earlier production report (`pu_report_final.txt`) gives ⟨μ⟩ = 23.63, following the run-284500 MC20a profile.

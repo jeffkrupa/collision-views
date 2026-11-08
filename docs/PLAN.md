@@ -7,7 +7,7 @@ Task specs: `specs/`. Rules every implementer and reviewer follows: `specs/READM
 
 | | Content | Status |
 |---|---|---|
-| **M1** | Readers, key map, link resolver, pairing manifest, event-level Parquet on the test files; all tests green. Report: design note, events/s per core, size per event with and without pile-up candidates | **in progress** |
+| **M1** | Readers, key map, link resolver, pairing manifest, event-level Parquet on the test files; all tests green. Report: design note (`DESIGN_NOTE_M1.md`), events/s per core, size per event with and without pile-up candidates | **done 2026-11-08, reported; waiting for the lead's decisions** |
 | M2 | Common truth module, jet-level paired table, particle-level tables, physics closure, optional METMaker step, truth-matching module | waiting for M1 report and the lead's decisions |
 | M3 | Loaders (paired and unpaired), tensor export, docs with the 20-line example | not started |
 | M4 | Batch submission, scale test on full `prod100k_v1` tt̄, size and runtime table | not started |
@@ -29,7 +29,7 @@ Waves run in order; tasks inside a wave run in parallel.
 | T6a | 2 | ATLAS PHYSLITE schema and reader without links, ATLAS facts | T3 | merged |
 | T6b | 3 | ATLAS links, link facts | T1, T2, T6a | merged |
 | T7 | 4 | Parquet writer, sample config, pairing manifest, `convert` / `pair` | T4, T5, T6b | merged |
-| T8 | 5 | Event-level view, `build events` / `validate` / `info`, cross-source facts, measurement script | T7 | implementing |
+| T8 | 5 | Event-level view, `build events` / `validate` / `info`, cross-source facts, measurement script | T7 | merged |
 
 Status values: – (not specified), specified, implementing, in review, changes requested, merged (commit).
 
