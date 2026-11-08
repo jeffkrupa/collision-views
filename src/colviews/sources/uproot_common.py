@@ -138,9 +138,10 @@ def iterate_tree(
     Yields (events, extra). events has the fields of the DESIGN table: event_number (int64), entry (int64, position in
     the file), event, one var * record per schema collection. Canonical fields are scaled to GeV/mm by their unit, and
     floating-point ones cast to float32. Each record holds a nested `raw` record with every numeric member that has no
-    canonical field, in native units, and omits `raw` when there are none. Members matching an ignore rule are not read.
-    extra maps each name in extra_branches to its column for the same entries, as read from the file (no scaling). A
-    split branch such as an ElementLink cannot be read whole: request its `.m_persKey` and `.m_persIndex` sub-branches.
+    canonical field, in native units, and omits `raw` when there are none. Members matching an ignore rule are not
+    read, except one with a canonical field, which is always read. extra maps each name in extra_branches to its column
+    for the same entries, as read from the file (no scaling). A split branch such as an ElementLink cannot be read
+    whole: request its `.m_persKey` and `.m_persIndex` sub-branches.
 
     Raises ValueError naming the branch when event_number, an extra branch or a field's branch is missing, or when a
     member's per-event length disagrees with the rest of its collection.
@@ -177,18 +178,20 @@ def iterate_tree(
 def uncovered_branches(
     path: str, schema: SourceSchema, members: MemberLookup, handled: Collection[str] = ()
 ) -> list[str]:
-    """Top-level or leaf branches of the tree that nothing accounts for: not in `handled`, not a member of a declared
-    collection or of the event record, and not matched by an ignore rule. A reader's test asserts this is empty, so
-    that a new production with a new collection fails loudly (docs/DECISIONS.md, D6)."""
+    """Top-level or leaf branches of the tree that nothing accounts for: not in `handled`, not a numeric member of a
+    declared collection or of the event record, and not matched by an ignore rule. A non-numeric member is never read,
+    so it is reported too: a link branch belongs in `handled`, anything else under `ignore` with a reason. A reader's
+    test asserts this is empty, so that a new production with a new collection fails loudly (docs/DECISIONS.md, D6)."""
     with uproot.open(path) as file:
         tree = file[schema.tree]
         branches = dict(tree.items())
         top_level = set(tree.keys(recursive=False))
+        names = list(branches)
+        covered = set(handled)
+        for collection in (schema.event, *schema.collections):
+            found = members(names, collection.container).values()
+            covered.update(branch for branch in found if is_numeric_branch(branches[branch]))
 
-    names = list(branches)
-    covered = set(handled)
-    for collection in (schema.event, *schema.collections):
-        covered.update(members(names, collection.container).values())
     return [
         name
         for name, branch in branches.items()

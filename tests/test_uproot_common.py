@@ -19,6 +19,7 @@ JET_PT = [[40000.0, 20000.0], [], [75000.0], [31000.0, 25000.0, 15000.0], [52000
 JET_VZ = [[1.5, 1.5], [], [-2.5], [3.5, 3.5, 3.5], [0.5]]
 JET_HITS = [[7, 8], [], [9], [10, 11, 12], [13]]
 JET_AREA = [[0.5, 0.25], [], [0.75], [0.5, 0.5, 0.25], [0.125]]
+JET_RAW_FACTOR = [[0.1, 0.2], [], [0.3], [0.1, 0.7, 0.9], [0.4]]  # not exact in float32, so a cast changes the values
 
 HEADER = """\
 source: demo
@@ -73,7 +74,9 @@ def tree_path(tmp_path: Path) -> str:
         "run": np.ones(5, dtype=np.int32),
         "rho": RHO,
         "stray": np.zeros(5, dtype=np.float32),
-        "Jet": ak.zip({**jet_columns(), "area": jagged(JET_AREA, np.float32)}),
+        "Jet": ak.zip(
+            {**jet_columns(), "area": jagged(JET_AREA, np.float32), "rawFactor": jagged(JET_RAW_FACTOR, np.float64)}
+        ),
     }
     return _write_tree(tmp_path, data)
 
@@ -137,9 +140,11 @@ def test_integer_field_with_a_scale_becomes_float32(tmp_path: Path) -> None:
 def test_raw_keeps_native_units_and_types(tree_path: str) -> None:
     events = read_all(tree_path, schema_of())
 
-    assert ak.fields(events.jet.raw) == ["area"]
+    assert ak.fields(events.jet.raw) == ["area", "rawFactor"]
     assert type_of(events.jet.raw.area) == "5 * var * float32"
     assert ak.to_list(events.jet.raw.area) == JET_AREA
+    assert type_of(events.jet.raw.rawFactor) == "5 * var * float64"
+    assert ak.to_list(events.jet.raw.rawFactor) == JET_RAW_FACTOR
     assert type_of(events.event.raw.run) == "5 * int32"
 
 
@@ -258,7 +263,7 @@ def test_collection_with_nothing_to_read_raises_naming_it(tree_path: str) -> Non
 def test_ignore_rule_excludes_a_member_from_raw(tree_path: str) -> None:
     events = read_all(tree_path, schema_of(with_ignore_rule("Jet_area")))
 
-    assert "raw" not in ak.fields(events.jet)
+    assert ak.fields(events.jet.raw) == ["rawFactor"]
 
 
 def test_ignore_rule_does_not_remove_a_canonical_field(tree_path: str) -> None:
@@ -382,13 +387,25 @@ def test_physlite_reads_nested_members_and_vectors_of_vectors(physlite_path: str
 
 def test_physlite_uncovered_branches_walks_split_parents_and_matches_rules_on_either_name(physlite_path: str) -> None:
     schema = schema_of(PHYSLITE_SCHEMA)
-    with_rule = schema_of(with_ignore_rule("TruthParticlesAux.m", PHYSLITE_SCHEMA))
     nested = "TruthParticlesAux./TruthParticlesAux.m"
+    own_name_rule = schema_of(with_ignore_rule("TruthParticlesAux.m", PHYSLITE_SCHEMA))
+    full_key_rule = schema_of(with_ignore_rule(nested, PHYSLITE_SCHEMA))
 
     uncovered = uncovered_branches(physlite_path, schema, physlite_members)
 
     assert nested in uncovered
     assert "TruthParticlesAux." in uncovered  # a split parent is a top-level branch
     assert "AnalysisJetsAuxDyn.pt" not in uncovered
-    assert "EventInfoAuxDyn.hardScatterVertexLink" not in uncovered
-    assert nested not in uncovered_branches(physlite_path, with_rule, physlite_members)
+    assert "EventInfoAuxDyn.hardScatterVertexLink" in uncovered  # a member, but not numeric, so never read
+    assert nested not in uncovered_branches(physlite_path, own_name_rule, physlite_members)
+    assert nested not in uncovered_branches(physlite_path, full_key_rule, physlite_members)
+
+
+def test_physlite_undeclared_non_numeric_member_is_reported(physlite_path: str) -> None:
+    schema = schema_of(PHYSLITE_SCHEMA)
+    link = "AnalysisJetsAuxDyn.constituentLinks"
+    ignored = schema_of(with_ignore_rule(link, PHYSLITE_SCHEMA))
+
+    assert link in uncovered_branches(physlite_path, schema, physlite_members)
+    assert link not in uncovered_branches(physlite_path, schema, physlite_members, handled=[link])
+    assert link not in uncovered_branches(physlite_path, ignored, physlite_members)
