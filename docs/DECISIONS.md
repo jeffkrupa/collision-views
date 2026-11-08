@@ -92,6 +92,11 @@ The brief's size table says 570. Measured 539.66 by T4 and confirmed by counting
 directly (median 544, range 209–1037). 570 is event 1's count, which the brief also states separately and which holds; no
 other event has it. Lead's decision (2026-11-08): assert 540.
 
+**C5. Charged PUPPI weights strictly between 0 and 1: 5 %, not 4 %.**
+The brief says about 4 %. Measured by T5 and recomputed from the raw branches: 4.91 % of 56,457 charged candidates
+(`charge != 0`); no definition tried gives 4 %. The "about 15 % exactly 1" part reproduces at 15.28 %. Lead's decision
+(2026-11-08): assert 5 %.
+
 ## Open questions for the lead (full list goes in the M1 report)
 
 **Q1. The low-pT muon fix cannot be reproduced from this production as it stands.**
