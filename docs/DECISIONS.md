@@ -67,6 +67,20 @@ canonical fields, for the same reason: both produce valid-looking output.
 works. awkward needs it to read Parquet at all, and the alternatives are worse (converting Arrow to awkward by hand).
 LCG_110 ships this exact version. Added in T7, the first task that reads Parquet.
 
+**D14. A canonical float with no value is NaN.**
+From the T5 review. CMS stores -1 cm for `d0`, `dz` and their errors when a PF candidate has no track details: 76 % of
+candidates, 37 % of charged ones. After conversion that is -10 mm, inside the real distribution, and `d0/d0_err` is exactly
++1. Later views would have to know a CMS code, which the standards forbid, and a model would read it as a measurement.
+NaN makes the absence explicit; a loader can turn it into a value and a mask. `links.delta_r_match` already uses NaN the
+same way. Each affected field has a single code, so NaN carries the same information and the code needs no copy in `raw`.
+Integer fields keep their codes.
+
+Three refinements from the reviews. CMS `GenPart` stores ROOT's flag ±(22756 + |pz|) as η when pT = 0, for the 205 incoming
+partons of the test seed, so `gen_part.eta` and `phi` are NaN there; this flag is not a single value, but the pz it carries
+is in HepMC exactly. HepMC derives η itself, so its pT = 0 particles keep ±inf, the correct limit. The rule covers explicit
+codes and structural absence, not inferred patterns: ATLAS's GN2 scores stay as stored, although 118 of 862 jets on the test
+seed share one identical triple (99 of them have no ghost tracks), because they are the tagger's own output.
+
 ## Corrections to the brief
 
 The brief stays verbatim. Where a check showed one of its statements to be wrong, the correction is recorded here and

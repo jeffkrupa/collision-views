@@ -49,6 +49,7 @@ Readers do not know about seeds, samples or output paths; the conversion step ad
 - **Floats:** float32 (D8). **Indices:** int32. **Target codes:** int8.
 - **Names:** the experiments' vocabulary in snake_case: `flow_element_charged`, `topo_cluster`, `pf_candidate`, `puppi_weight`, `matched_to_pv`.
 - **Raw:** every numeric branch of a declared collection without a canonical name goes to the nested record `raw`, under its experiment name (D6).
+- **Missing values:** a canonical float with no value is NaN. Where an experiment stores a code for "no value" (CMS uses -1 for a PF candidate without track details), the reader turns it into NaN (D14). Integer fields keep their codes.
 
 ## Event-record names common to the reco sources
 
