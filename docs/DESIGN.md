@@ -22,8 +22,10 @@ src/colviews/
   views/common.py            helpers shared by the views
   views/events.py            event-level view
   views/jets.py, jets.yaml   paired-jet view: one row per jet per side, joined by pair_id
+  views/jets_export.yaml     which jet-table features the h5 export carries, and each list's size
   writers/parquet.py         Parquet output and provenance metadata
-  cli.py                     colviews convert | pair | build truth | build jets | build events | validate | info
+  writers/h5.py              padded h5 export of the jet table
+  cli.py                     colviews convert | pair | build truth | build jets | build events | export jets | validate | info
 ```
 
 Experiment-specific names and units live only in `schemas/` and in the `sources/` module of that experiment.
@@ -124,6 +126,7 @@ A shallow-copy field becomes the column `<prefix>_<field>` on the collection, he
 <out>/<sample>/truth/seed<N>.parquet
 <out>/<sample>/views/events/seed<N>.parquet
 <out>/<sample>/views/jets/<side>/seed<N>.parquet       side: truth or a reco source name
+<out>/<sample>/export/jets/seed<N>.h5                  padded arrays; the first n_paired rows of every side are the triplets
 ```
 
 Every Parquet file carries in its key-value metadata: `colviews.production` (e.g. `prod100k_v1`),

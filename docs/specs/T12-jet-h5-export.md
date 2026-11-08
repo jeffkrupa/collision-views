@@ -69,9 +69,11 @@ atlas_physlite:
       max_members: N
       features: [delta_eta, delta_phi, log_pt, charge, q_over_p, d0, z0, chi_squared, number_dof, n_pixel_hits, n_sct_hits,
                  n_trt_hits, n_innermost_pixel_layer_hits, is_ghost_associated, is_constituent]
+      shifted:                    # z0 is measured from the beam position; CMS dz is already from the primary vertex
+        z0_wrt_pv: {value: z0, add: vz, subtract_event: reco_vertex_z}
       significances:
         d0_significance: {value: d0, variance: raw.definingParametersCovMatrixDiag, position: 0}
-        z0_significance: {value: z0, variance: raw.definingParametersCovMatrixDiag, position: 1}
+        z0_significance: {value: z0_wrt_pv, variance: raw.definingParametersCovMatrixDiag, position: 1}
     topo_cluster:
       max_members: N
       features: [delta_eta, delta_phi, log_pt, log_energy, is_constituent, raw.CENTER_LAMBDA, raw.SECOND_LAMBDA, raw.SECOND_R,
@@ -83,7 +85,7 @@ cms_nano:
   lists:
     pf_candidate:
       max_members: N
-      nullable: [d0, dz, d0_significance, dz_significance]
+      nullable: [d0, dz, d0_significance, dz_significance, trk_chi2]
       features: [delta_eta, delta_phi, log_pt, log_energy, charge, pdg_id, is_constituent, puppi_weight, d0, dz, pv_assoc_quality,
                  trk_chi2, number_of_hits, number_of_pixel_hits, lost_inner_hits, trk_high_purity]
       significances:
@@ -102,6 +104,9 @@ cms_nano:
 ```
 
 - A dotted name is a path into nested records. In the file, the feature's name replaces the dots with underscores.
+- `shifted` adds float32 features: value + `add` − the jet row's `event.<subtract_event>`, and is computed before `significances`, which
+  can use it as `value`. (Corrected after review: this spec first asked for z0 / σ(z0), which measures the vertex position, not
+  track compatibility.)
 - `significances` adds float32 features: value / error, or value / sqrt(variance[position]) where the raw column is a per-object
   vector. The stored error units must match the value's: check them against the source schema and `docs/DESIGN.md`, which says
   values in `raw` keep native units (this is why the ATLAS covariance needs care: both d0 and its variance are in mm, and z0 too).

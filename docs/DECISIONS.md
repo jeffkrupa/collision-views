@@ -209,3 +209,30 @@ none. Whether such jets should be truth jets at all is an open question for the 
 
 **D22. `h5py==3.13.0` is added for the h5 export.** It is not in the brief's dependency list but is implied by the brief's
 "HDF5", as PyYAML is by "YAML". LCG_110 ships this version.
+
+**Q3. Closure: the CMS matched-jet response of 1.017 appears only under nearest matching (for the lead).** Five of the brief's six
+numbers reproduce on the jet table (T13): ATLAS response 0.9693, constituents 17.887 / 21.385 / 18.299, leading-jet correlation
+0.9513. The CMS response is 1.0148 on the table's one-to-one pairs against the brief's 1.017. Nearest matching gives 1.0166, because
+one 83.4 GeV CMS jet in event 15 serves truth jets of 50.5 and 46.4 GeV, adding a row with response 1.80; that row is the whole gap.
+No one-to-one definition among 22,680 tried gives both 0.969 and 1.017. The test asserts the nearest route and says so.
+The brief's "truth 18.3" is the mean over all 425 selected truth jets, not over matched ones.
+
+**Q4. Should jets led by a prompt muon be truth jets (for the lead)?** See D20. Keeping muons follows the brief's "visible" and agrees
+exactly with CMS GenJets, and the brief's 18.3 constituents reproduces with them, but 2.9 % of the truth jets are such jets, with a CMS
+partner and no ATLAS one. T13's truth jets rebuilt without muons give responses of 0.992 and 1.028, so the brief's numbers keep them.
+
+**Q5. An event with no primary vertex stops the h5 export (for the lead, before a production run).** `reco_vertex_x/y/z` are NaN there
+(the reader documents it) and are not declared nullable, so `export jets` raises and later seeds are not attempted. The test seed has
+none. Declaring those features and `z0_wrt_pv`, `z0_significance` nullable in `views/jets_export.yaml` needs no code change.
+
+**D23. In an LCG view, fastjet's wheel libraries must also come first.** Otherwise LCG_110's own `libfastjetplugins.so` is loaded and
+the import fails on an undefined gfortran symbol. With `$OVERLAY/fastjet/lib64` first in `LD_LIBRARY_PATH`, ahead of the pyarrow entry of
+D15, all 838 tests on `main` pass in LCG_110. `h5py` 3.13.0 and `particle` 0.26.0 come from the view.
+
+**The `max_members` limits of the h5 export come from one seed of 100 events.** That seed has no jet above 500 GeV, and member counts
+roughly double from the lowest to the highest pT bin. Re-derive them on a larger sample before production. `n_total` records any
+truncation.
+
+**One unexplained hang, for M4.** Throwaway read-only scripts pinned to one CPU with `taskset` printed their output and did not exit, even
+one importing only awkward. No real command reproduces it: `build truth`, `build jets`, `pair` and `build events` exit normally when
+pinned. Check it under real Slurm binding.
