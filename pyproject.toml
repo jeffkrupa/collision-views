@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "colviews"
+description = "Turn collider-simulation files into paired, ML-ready datasets."
+readme = "README.md"
+requires-python = ">=3.11"
+dynamic = ["version"]
+dependencies = [
+    "uproot==5.7.1",
+    "awkward==2.9.0",
+    "numpy==2.4.4",
+    "pyarrow==24.0.0",
+    "pyhepmc==2.16.1",
+    "PyYAML==6.0.2",
+    "fsspec-xrootd==0.5.5",
+]
+
+[project.optional-dependencies]
+test = ["pytest==9.0.3"]
+
+[tool.setuptools.dynamic]
+version = { attr = "colviews.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+colviews = ["schemas/*.yaml", "samples/*.yaml"]
+
+[tool.pytest.ini_options]
+addopts = "-p pytester"
+testpaths = ["tests"]
