@@ -1,0 +1,69 @@
+# Decisions
+
+Newest last. Each entry: what, why, and what would change it.
+
+## Made during M1 planning (2026-11-08)
+
+**D1. The event key is `(seed, event_number)`, not `event_number`.**
+Event numbers restart at 1 in every seed: 1–100 in seeds 1000501, 1000502 and 1001341, on both ATLAS and CMS. Joining a
+sample on `event_number` alone would silently pair unrelated events. The brief's equality (HepMC = ATLAS = CMS) holds
+within one seed. Within a seed, row order still differs between sources (both ATLAS and CMS are out of order), so the join
+is always on the key.
+
+**D2. Pins are the exact versions in LCG_110 (x86_64-el9-gcc14-opt, Python 3.13).**
+uproot 5.7.1, awkward 2.9.0, vector 1.8.0, numpy 2.4.4, pyarrow 24.0.0, particle 0.26.0, PyYAML 6.0.2, fsspec-xrootd 0.5.5,
+pytest 9.0.3. A plain venv and the LCG view then run the same code. LCG_110 lacks two packages: it ships the upstream
+`pyHepMC3` bindings instead of scikit-hep `pyhepmc`, and has no scikit-hep `fastjet`. Those two (pyhepmc 2.16.1, fastjet
+3.5.2.0) are layered on top of the view. PyYAML and fsspec-xrootd are not in the brief's dependency list but are implied by
+"YAML schema" and by reading EOS through fsspec-xrootd. Each milestone declares only what it imports: M1 has no `vector`,
+`fastjet`, `particle` or `torch`.
+
+**D3. Source readers are functions (`read_events`), not classes.**
+They hold no state beyond one call. The brief's "at most one reader class" is met by "at most one reader".
+
+**D4. Source-level collections map one-to-one to raw containers.**
+ATLAS charged and neutral flow elements stay separate at source level, and a link into both carries a target code. The
+single candidate table per experiment that the brief asks for is a particle-level view (M2).
+
+**D5. CHSG and CSSK copies become columns of the Global-based flow-element collections.**
+They are index-aligned shallow copies. The reader applies the rule from `multidetector-dataset/docs/ATLAS.md`: if a
+shallow-copy variable is absent, or its vector is empty while the Global container has elements, the value is the Global
+one. Links that point at a CHSG container resolve to the flow-element collection.
+
+**D6. The `raw.*` namespace is a nested `raw` record on each collection.**
+A literal dot in a Parquet column name collides with nested-path selection. `raw` holds every numeric branch of a declared
+collection that has no canonical name, under the experiment's own name and in native units. Every branch in the input
+must be mapped, passed through `raw`, or matched by an `ignore` entry with a stated reason, and a test enforces that. A
+new production that adds a collection therefore fails loudly instead of being dropped.
+
+**D7. One Parquet file per input file, in input entry order.**
+A seed is the unit of work, so outputs are deterministic and resumable per seed. Reading still streams in chunks, written
+as row groups. The manifest does the join; rows are not re-sorted.
+
+**D8. Provisional storage choices until the lead decides.**
+M1 keeps all candidates and stores floats as float32 (the sources' native precision for almost everything). Both are the
+lead's decisions; the M1 report gives the size of the alternatives so the choice can be made on numbers.
+
+**D9. Test data lives at `$COLVIEWS_TESTDATA`, outside git, and tests fail when it is missing.**
+Skipping would make a run with no data look green. Staged copy at NERSC:
+`/pscratch/sd/j/jkrupa/collision-views/testdata/prod100k_v1/ttbar_13TeV/seed1001341` (scratch is purged; re-stage with the
+production's read-only fetch script). Sizes match the EOS listing and the HepMC checksum matches `gen/SHA256SUMS`.
+
+**D10. Worktrees are created by hand under `.worktrees/`.**
+The session is rooted in the read-only `multidetector-dataset`, so automatic agent worktree isolation would create a
+worktree of the wrong repository. For the same reason every shell command names its directory explicitly.
+
+**D11. Nothing is pushed.**
+The brief asks for merges and commits, not for pushes. The commits stay local until the lead asks.
+
+## Open questions for the lead (full list goes in the M1 report)
+
+**Q1. The low-pT muon fix cannot be reproduced from this production as it stands.**
+The fix in `compare_truthmatch.py` reads the AOD `Muons` container through `atlas_aod_dump.py`. In `prod100k_v1` the
+delivered seed has no AOD (`keep: min`), PHYSLITE has no `Muons` or `JetETMiss*` container, and `AnalysisMuons` has no muon
+below 3 GeV (test seed minimum 3.19 GeV). The brief's five "decisions to bring to the lead" include how to handle the
+missing leptons; this is an input to that decision.
+
+**Q2. CI needs a home for the test files.**
+The brief says tests run on the four files in CI, but GitHub runners cannot read them without an EOS token as a secret
+or a copy elsewhere (35 MB in total).

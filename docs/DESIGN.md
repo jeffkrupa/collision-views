@@ -1,0 +1,101 @@
+# Design: the contract between modules
+
+Written before the code. Tasks may refine details; a change to anything here goes through the organiser.
+
+## Layout
+
+```
+src/colviews/
+  schema.py                  load and validate the YAML source schemas
+  schemas/<source>.yaml      collections, fields, units, links, ignored branches, per source
+  samples/<name>.yaml        where each source's file sits inside a seed directory
+  sources/
+    __init__.py              READERS: source name -> read_events function
+    uproot_common.py         schema-driven ROOT -> awkward reading
+    atlas_eventformat.py     the ElementLink hash -> container table of one PHYSLITE file
+    atlas_physlite.py        read_events for PHYSLITE
+    cms_nano.py              read_events for NanoAOD
+    hepmc3.py                read_events for HepMC3
+  links.py                   link resolution, no experiment knowledge
+  pairing.py                 the manifest
+  views/events.py            event-level view
+  writers/parquet.py         Parquet output and provenance metadata
+  cli.py                     colviews convert | pair | build events | validate | info
+```
+
+Experiment-specific names and units live only in `schemas/` and in the `sources/` module of that experiment.
+
+## What a reader emits
+
+```python
+def read_events(path: str, schema: SourceSchema, step_size: int) -> Iterator[ak.Array]: ...
+```
+
+Each yielded array has one element per event and these fields:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `event_number` | int64 | generator event number; with the seed, the pairing key |
+| `entry` | int64 | entry of this event in the input file |
+| `event` | record | event-level scalars, canonical units, plus `raw` |
+| `<collection>` | var * record | one per canonical collection, canonical units, plus `raw` |
+
+Readers do not know about seeds, samples or output paths; the conversion step adds those.
+
+## Conventions
+
+- **Units:** GeV, mm, rad. Conversion is declared per field in the YAML. Values in `raw` keep native units.
+- **Kinematics:** `pt`, `eta`, `phi`, `mass`, `energy`, in the detector frame as stored by the experiment.
+- **Floats:** float32 (D8). **Indices:** int32. **Target codes:** int8.
+- **Names:** the experiments' vocabulary in snake_case: `flow_element_charged`, `topo_cluster`, `pf_candidate`, `puppi_weight`, `matched_to_pv`.
+- **Raw:** every numeric branch of a declared collection without a canonical name goes to the nested record `raw`, under its experiment name (D6).
+
+## Links
+
+A link becomes integer columns on the collection that owns it, with -1 for unresolved.
+
+| Case | Columns |
+|---|---|
+| one target, one link per object | `<name>_index`: int32 |
+| one target, several links per object | `<name>_index`: var * int32 |
+| several targets | as above, plus `<name>_target`: int8 of the same shape, the position of the target in the schema's `targets` list; -1 when unresolved |
+
+An index always counts positions in the target collection of the same event.
+
+## YAML schema
+
+```yaml
+source: cms_nano
+tree: Events
+event_number: event            # raw branch holding the generator event number
+units: {energy: GeV, length: cm}
+event:
+  fields:
+    rho_all: {branch: fixedGridRhoFastjetAll, unit: energy}
+collections:
+  jet:
+    container: Jet
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta}
+    links:
+      constituent: {kind: index_table, table: JetPFCands, parent: jetIdx, child: pFCandsIdx, targets: {PFCands: pf_candidate}}
+ignore:
+  - {pattern: "HLT_*", reason: "trigger decisions, not used by any view"}
+```
+
+`unit` is `energy`, `length`, `inverse_energy`, or absent for dimensionless and angular fields.
+ATLAS adds `shallow_copies` under a collection (D5) and the link kinds `element_link`, `element_link_list`, `element_link_first`.
+
+## Output layout
+
+```
+<out>/<sample>/manifest.parquet
+<out>/<sample>/pairing_report.json
+<out>/<sample>/<source>/seed<N>.parquet
+<out>/<sample>/views/events/seed<N>.parquet
+```
+
+Every Parquet file carries in its key-value metadata: `colviews.production` (e.g. `prod100k_v1`),
+`colviews.generation_commit` (from the seed's `PROVENANCE` file), `colviews.sample`, `colviews.seed`, `colviews.version`.
+Outputs contain no timestamps, so reruns are byte-identical.
