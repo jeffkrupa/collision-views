@@ -112,8 +112,11 @@ def _check_member_lengths(columns: _RecordColumns, arrays: dict[str, ak.Array]) 
         )
 
 
-def _to_canonical(column: ak.Array, scale: float) -> ak.Array:
-    """Scale a raw column to canonical units. Floating-point values become float32; others keep their type."""
+def to_canonical(column: ak.Array, scale: float) -> ak.Array:
+    """Scale a raw column to canonical units. `scale` is the factor from `SourceSchema.scale`, to GeV, mm or 1/GeV.
+
+    Floating-point values become float32; others keep their type.
+    """
     if scale != 1.0:  # multiplying by 1.0 would turn integers into float64
         column = column * scale
     if np.issubdtype(ak.flatten(column, axis=None).layout.dtype, np.floating):
@@ -123,7 +126,7 @@ def _to_canonical(column: ak.Array, scale: float) -> ak.Array:
 
 def _build_record(columns: _RecordColumns, arrays: dict[str, ak.Array], depth_limit: int) -> ak.Array:
     """Zip one record's columns, with a nested `raw` record if it has any. depth_limit: 1 per event, 2 per object."""
-    fields = {name: _to_canonical(arrays[branch], scale) for name, (branch, scale) in columns.canonical.items()}
+    fields = {name: to_canonical(arrays[branch], scale) for name, (branch, scale) in columns.canonical.items()}
     if columns.raw:
         raw_fields = {member: arrays[branch] for member, branch in columns.raw.items()}
         fields["raw"] = ak.zip(raw_fields, depth_limit=depth_limit)

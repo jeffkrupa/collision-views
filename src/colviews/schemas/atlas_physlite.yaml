@@ -1,0 +1,276 @@
+# ATLAS mc20a DAOD_PHYSLITE. Members are <C>Aux.<v> (static) or <C>AuxDyn.<v> (dynamic); ElementLinks are resolved in T6b.
+# sources/atlas_physlite.py derives the columns that are not one branch of one container: track pt/eta/charge,
+# pflow_weight, and on `event` rho, n_vertices, reco_vertex_*, truth_vertex_* and met_<variant>_pt/_phi.
+#
+# A canonical float with no value is NaN (docs/DECISIONS.md, D14). The file stores a code for those, read_events replaces
+# the code, and the fields concerned are marked below. `raw` is left as stored.
+source: atlas_physlite
+tree: CollectionTree
+event_number: EventInfoAuxDyn.eventNumber
+units: {energy: MeV, length: mm}
+
+event:
+  container: EventInfo
+  fields:
+    mu: {branch: actualInteractionsPerCrossing, unit: none}
+    mu_average: {branch: averageInteractionsPerCrossing, unit: none}
+    lumi_block: {branch: lumiBlock, unit: none}
+
+collections:
+  flow_element_charged:
+    container: GlobalChargedParticleFlowObjects
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: m, unit: energy}
+      charge: {branch: charge, unit: none}
+    shallow_copies:
+      chsg:  # the jet-finder inputs: charged pT carries the PFlow weight
+        container: CHSGChargedParticleFlowObjects
+        fields:
+          pt: {branch: pt, unit: energy}
+          eta: {branch: eta, unit: none}
+          phi: {branch: phi, unit: none}
+          mass: {branch: m, unit: energy}
+          matched_to_pv: {branch: matchedToPV, unit: none}
+
+  flow_element_neutral:
+    container: GlobalNeutralParticleFlowObjects
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: m, unit: energy}
+      charge: {branch: charge, unit: none}
+    shallow_copies:
+      chsg:  # the jet-finder inputs: neutral kinematics carry the origin correction
+        container: CHSGNeutralParticleFlowObjects
+        fields:
+          pt: {branch: pt, unit: energy}
+          eta: {branch: eta, unit: none}
+          phi: {branch: phi, unit: none}
+          mass: {branch: m, unit: energy}
+      cssk:  # after constituent subtraction and SoftKiller; removed objects have pt 0
+        # eta and phi are NaN for objects the constituent subtraction removed (CSWeight 0; file: 0)
+        container: CSSKGNeutralParticleFlowObjects
+        fields:
+          pt: {branch: pt, unit: energy}
+          eta: {branch: eta, unit: none}
+          phi: {branch: phi, unit: none}
+          mass: {branch: m, unit: energy}
+          cs_weight: {branch: CSWeight, unit: none}
+          soft_killer_weight: {branch: SoftKillerWeight, unit: none}
+
+  track:
+    container: InDetTrackParticles
+    fields:
+      phi: {branch: phi, unit: none}
+      theta: {branch: theta, unit: none}
+      q_over_p: {branch: qOverP, unit: inverse_energy}
+      d0: {branch: d0, unit: length}
+      z0: {branch: z0, unit: length}
+      vz: {branch: vz, unit: length}
+      chi_squared: {branch: chiSquared, unit: none}
+      number_dof: {branch: numberDoF, unit: none}
+      n_pixel_hits: {branch: numberOfPixelHits, unit: none}
+      n_sct_hits: {branch: numberOfSCTHits, unit: none}
+      n_trt_hits: {branch: numberOfTRTHits, unit: none}
+      n_innermost_pixel_layer_hits: {branch: numberOfInnermostPixelLayerHits, unit: none}
+
+  topo_cluster:
+    container: CaloCalTopoClusters
+    fields:  # the calibrated (LC) signal state; the uncalibrated rawE/rawEta/rawPhi/rawM stay in `raw`
+      energy: {branch: calE, unit: energy}
+      eta: {branch: calEta, unit: none}
+      phi: {branch: calPhi, unit: none}
+      mass: {branch: calM, unit: energy}
+
+  jet:
+    container: AnalysisJets
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: m, unit: energy}
+      constit_scale_pt: {branch: JetConstitScaleMomentum_pt, unit: energy}
+      jvt_pass: {branch: NNJvtPass, unit: none}
+
+  large_r_jet:
+    container: AnalysisLargeRJets
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: m, unit: energy}
+
+  btagging:
+    container: BTagging_AntiKt4EMPFlow
+    fields:
+      # On the test seed, 118 of 862 jets carry one identical GN2v00 triple (99 of those 118 have no ghost tracks).
+      # These are ATLAS's own tagger outputs, kept as stored.
+      gn2v00_pb: {branch: GN2v00_pb, unit: none}
+      gn2v00_pc: {branch: GN2v00_pc, unit: none}
+      gn2v00_pu: {branch: GN2v00_pu, unit: none}
+      dl1dv01_pb: {branch: DL1dv01_pb, unit: none}
+      dl1dv01_pc: {branch: DL1dv01_pc, unit: none}
+      dl1dv01_pu: {branch: DL1dv01_pu, unit: none}
+
+  vertex:
+    container: PrimaryVertices
+    fields:
+      # x, y, z are NaN for the dummy vertex, vertexType 0 (file: a copy of the primary vertex position, or of the beam
+      # spot in an event without one)
+      x: {branch: x, unit: length}
+      y: {branch: y, unit: length}
+      z: {branch: z, unit: length}
+      vertex_type: {branch: vertexType, unit: none}
+
+  truth_particle:
+    container: TruthParticles
+    fields:
+      pdg_id: {branch: pdgId, unit: none}
+      status: {branch: status, unit: none}
+      barcode: {branch: barcode, unit: none}
+      px: {branch: px, unit: energy}
+      py: {branch: py, unit: energy}
+      pz: {branch: pz, unit: energy}
+      energy: {branch: e, unit: energy}
+      mass: {branch: m, unit: energy}
+
+  truth_vertex:
+    container: TruthVertices
+    fields:
+      x: {branch: x, unit: length}
+      y: {branch: y, unit: length}
+      z: {branch: z, unit: length}
+      t: {branch: t, unit: length}  # c*t
+
+  truth_primary_vertex:
+    container: TruthPrimaryVertices
+    fields:
+      x: {branch: x, unit: length}
+      y: {branch: y, unit: length}
+      z: {branch: z, unit: length}
+      t: {branch: t, unit: length}  # c*t
+
+  truth_jet:
+    container: AntiKt4TruthDressedWZJets
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: m, unit: energy}
+
+  electron:
+    container: AnalysisElectrons
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: m, unit: energy}
+      charge: {branch: charge, unit: none}
+
+  muon:
+    container: AnalysisMuons
+    fields:  # PHYSLITE stores no muon mass
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      charge: {branch: charge, unit: none}
+
+  photon:
+    container: AnalysisPhotons
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: m, unit: energy}
+
+  tau:
+    container: AnalysisTauJets
+    fields:
+      pt: {branch: pt, unit: energy}
+      eta: {branch: eta, unit: none}
+      phi: {branch: phi, unit: none}
+      mass: {branch: m, unit: energy}
+      charge: {branch: charge, unit: none}
+
+ignore:
+  # Links of the declared collections that T6b turns into index columns.
+  - {pattern: "AnalysisJetsAuxDyn.constituentLinks", reason: "resolved in T6b"}
+  - {pattern: "AnalysisJetsAuxDyn.GhostTrack", reason: "resolved in T6b"}
+  - {pattern: "AnalysisJetsAuxDyn.btaggingLink*", reason: "resolved in T6b"}
+  - {pattern: "GlobalChargedParticleFlowObjectsAux.chargedObjectLinks", reason: "resolved in T6b"}
+  - {pattern: "GlobalNeutralParticleFlowObjectsAux.otherObjectLinks", reason: "resolved in T6b"}
+  - {pattern: "InDetTrackParticlesAuxDyn.truthParticleLink*", reason: "resolved in T6b"}
+  - {pattern: "PrimaryVerticesAuxDyn.trackParticleLinks", reason: "resolved in T6b"}
+  - {pattern: "AntiKt4TruthDressedWZJetsAux.constituentLinks", reason: "resolved in T6b"}
+
+  # Members that uproot does not read correctly.
+  - {pattern: "METAssoc_AnalysisMETAux.jetLink", reason: "uproot appears to misread it: keys like 1, 2 and 65536, and a real hash with its halves swapped (T2 review)"}
+  - {pattern: "TruthParticlesAux.prodVtxLink", reason: "uproot cannot read this member at all"}
+  - {pattern: "TruthParticlesAux.decayVtxLink", reason: "uproot cannot read this member at all"}
+  - {pattern: "EventInfoAuxDyn.hardScatterVertexLink*", reason: "uproot cannot read this link; the reader takes the PrimaryVertices vertex with vertexType 1"}
+
+  # Members of the declared collections that are not one entry per object.
+  - {pattern: "GlobalNeutralParticleFlowObjectsAuxDyn.N_BAD_CELLS", reason: "filled in only 18 of 100 events, so it is not one entry per object"}
+
+  # Other links of the declared collections: not in the T6b link table and used by no view.
+  - {pattern: "GlobalChargedParticleFlowObjectsAux.otherObjectLinks", reason: "links to topo-clusters (on 13374 of 27746 charged flow elements in the test file), outside the T6b link table"}
+  - {pattern: "GlobalNeutralParticleFlowObjectsAux.chargedObjectLinks", reason: "empty on all neutral flow elements"}
+  - {pattern: "Global*ParticleFlowObjectsAuxDyn.*Links", reason: "flow element to lepton, photon and tau links, outside the T6b link table"}
+  - {pattern: "AnalysisLargeRJetsAuxDyn.constituentLinks", reason: "large-R constituents are outside the T6b link table"}
+  - {pattern: "AnalysisLargeRJetsAuxDyn.Parent*", reason: "link to the ungroomed parent jet, whose container is not read"}
+  - {pattern: "PrimaryVerticesAuxDyn.neutralParticleLinks", reason: "PHYSLITE stores no neutral particles for these links to point at"}
+  - {pattern: "TruthVerticesAux.*ParticleLinks", reason: "the truth decay tree is taken from HepMC, not from these links"}
+  - {pattern: "AnalysisElectronsAuxDyn.*Link*", reason: "electron links to tracks, clusters and truth are outside the T6b link table"}
+  - {pattern: "AnalysisMuonsAuxDyn.*Link*", reason: "muon links to tracks, segments, clusters and truth are outside the T6b link table"}
+  - {pattern: "AnalysisPhotonsAuxDyn.*Link*", reason: "photon links to clusters, vertices and truth are outside the T6b link table"}
+  - {pattern: "AnalysisTauJetsAuxDyn.*Link*", reason: "tau links to tracks, vertices and truth are outside the T6b link table"}
+
+  # Shallow-copy bookkeeping: a copy is index-aligned with its Global container, so these add nothing.
+  - {pattern: "*ParticleFlowObjectsAuxDyn.originalObjectLink*", reason: "a shallow copy is index-aligned with its Global container"}
+  - {pattern: "*ParticleFlowObjectsAux.m_parentLink", reason: "persistent pointer of the shallow copy to its parent store, no physics"}
+  - {pattern: "CHSGChargedParticleFlowObjectsAuxDyn.matchedToPUsideband", reason: "pile-up sideband flag of the jet calibration, used by no view"}
+
+  # Non-numeric members and bookkeeping.
+  - {pattern: "*Aux.xAOD::AuxContainerBase", reason: "base-class bookkeeping of the aux store, no physics"}
+  - {pattern: "EventInfoAuxDyn.detDescrTags*", reason: "strings describing the detector description, one list per event, no physics"}
+  - {pattern: "index_ref", reason: "POOL entry bookkeeping"}
+
+  # MET members the reader does not use.
+  - {pattern: "MET_*AuxDyn.sumet", reason: "the event record keeps pt and phi of each MET term only"}
+  - {pattern: "MET_*AuxDyn.source", reason: "bitmask describing the MET term; the reader selects terms by name"}
+
+  # Containers not declared.
+  - {pattern: "AnalysisTrigMatch_*", reason: "trigger matching, used by no view"}
+  - {pattern: "xTrigDecision*", reason: "trigger decisions, used by no view"}
+  - {pattern: "TrigConfKeys", reason: "trigger configuration keys, used by no view"}
+  - {pattern: "METAssoc_AnalysisMET*", reason: "METMaker input; METMaker is an optional later step (docs/BRIEF.md)"}
+  - {pattern: "AnalysisSiHitElectrons*", reason: "special-purpose low-pT electrons, used by no view"}
+  - {pattern: "AntiKt10TruthSoftDropBeta100Zcut10Jets*", reason: "large-R truth jets, used by no view; common truth jets come from HepMC"}
+  - {pattern: "AntiKt10UFOCSSKJets*", reason: "ungroomed parents of AnalysisLargeRJets, used by no view"}
+  - {pattern: "BTagging_AntiKtVR30Rmax4Rmin02Track*", reason: "b-tagging of variable-radius track jets, which PHYSLITE does not store"}
+  - {pattern: "CombinedMuonTrackParticles*", reason: "muon track refits, used by no view"}
+  - {pattern: "ExtrapolatedMuonTrackParticles*", reason: "muon track refits, used by no view"}
+  - {pattern: "MuonSpectrometerTrackParticles*", reason: "muon track refits, used by no view"}
+  - {pattern: "GSFTrackParticles*", reason: "provisional, pending the lead's decision on the missing leptons (docs/DECISIONS.md, Q1): the tracks of identified electrons may be needed"}
+  - {pattern: "GSFConversionVertices*", reason: "photon conversion vertices, used by no view"}
+  - {pattern: "FourLeptonVertices*", reason: "four-lepton vertex fits, used by no view"}
+  - {pattern: "egammaClusters*", reason: "electron and photon superclusters, used by no view"}
+  - {pattern: "TauTracks*", reason: "tau track associations, used by no view"}
+  - {pattern: "HardScatterParticles*", reason: "thinned record of the hard process, used by no view; the hard-process record comes from HepMC"}
+  - {pattern: "HardScatterVertices*", reason: "thinned truth record; TruthPrimaryVertices gives the hard-scatter vertex"}
+  - {pattern: "BornLeptons*", reason: "thinned truth subset of TruthParticles, used by no view"}
+  - {pattern: "TruthBSM*", reason: "thinned truth subset of TruthParticles, used by no view"}
+  - {pattern: "TruthBoson*", reason: "thinned truth subset of TruthParticles, used by no view"}
+  - {pattern: "TruthBottom*", reason: "thinned truth subset of TruthParticles, used by no view"}
+  - {pattern: "TruthTop*", reason: "thinned truth subset of TruthParticles, used by no view"}
+  - {pattern: "TruthElectrons*", reason: "thinned truth subset of TruthParticles, used by no view"}
+  - {pattern: "TruthMuons*", reason: "thinned truth subset of TruthParticles, used by no view"}
+  - {pattern: "TruthNeutrinos*", reason: "thinned truth subset of TruthParticles, used by no view"}
+  - {pattern: "TruthPhotons*", reason: "thinned truth subset of TruthParticles, used by no view"}
+  - {pattern: "TruthTaus*", reason: "thinned truth subset of TruthParticles, used by no view"}
+  - {pattern: "TruthForwardProtons*", reason: "thinned truth subset of TruthParticles, used by no view"}
+  - {pattern: "TruthEvents*", reason: "PDF and scale information of the generator event, which HepMC holds"}
