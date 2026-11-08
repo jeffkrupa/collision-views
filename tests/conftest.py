@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+SAMPLE_NAME = "prod100k_v1_ttbar_13TeV"
+
 
 @pytest.fixture(scope="session")
 def testdata() -> Path:
@@ -17,3 +19,18 @@ def testdata() -> Path:
             "COLVIEWS_TESTDATA=/pscratch/sd/j/jkrupa/collision-views/testdata/prod100k_v1/ttbar_13TeV/seed1001341"
         )
     return Path(value)
+
+
+@pytest.fixture(scope="session")
+def sample_output(testdata: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The output directory after `convert`, `pair` and `build events` on the test seed. Copy it before changing it."""
+    from colviews.cli import main  # imported here so that pytester's child runs of this conftest do not need colviews
+
+    out = tmp_path_factory.mktemp("sample_output")
+    for arguments in (
+        ["convert", SAMPLE_NAME, "--input-base", str(testdata.parent), "--seeds", testdata.name.removeprefix("seed")],
+        ["pair", SAMPLE_NAME],
+        ["build", "events", SAMPLE_NAME],
+    ):
+        assert main([*arguments, "--out", str(out)]) == 0
+    return out

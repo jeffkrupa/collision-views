@@ -1,0 +1,9 @@
+# The event-level view (docs/DESIGN.md): the object lists each reconstruction source contributes, and where the truth
+# summary comes from. Names are the source names of schemas/<source>.yaml and their canonical collection names; this
+# file holds the experiment knowledge, so that views/events.py has none.
+object_lists:
+  atlas_physlite: [jet, large_r_jet, electron, muon, photon, tau, vertex]
+  cms_nano: [jet, fat_jet, electron, muon, photon, tau, other_pv]
+truth:
+  source: hepmc3
+  collection: particle

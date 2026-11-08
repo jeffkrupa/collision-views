@@ -32,7 +32,7 @@ version = { attr = "colviews.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-colviews = ["schemas/*.yaml", "samples/*.yaml"]
+colviews = ["schemas/*.yaml", "samples/*.yaml", "views/*.yaml"]
 
 [tool.pytest.ini_options]
 addopts = "-p pytester"
