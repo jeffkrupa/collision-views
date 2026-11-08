@@ -1,5 +1,6 @@
 """The padded h5 export on small synthetic jet rows: no experiment knowledge and no data files."""
 
+import math
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -14,6 +15,7 @@ import colviews.writers.h5 as h5_writer
 from colviews.writers.h5 import (
     JetExportConfig,
     MemberListExport,
+    Shifted,
     SideExport,
     Significance,
     load_jet_export_config,
@@ -333,6 +335,104 @@ def test_zero_error_in_a_non_nullable_significance_raises(tmp_path):
         _write(tmp_path, rows, _significance_config(entry, False))
 
 
+# ---- shifted features
+
+
+_SHIFT = Shifted("value", add="error", subtract_event="rho")
+
+
+def _shift_config(
+    significances: dict[str, Significance] | None = None, nullable: frozenset[str] = frozenset(),
+) -> JetExportConfig:
+    """Every side has the list with the entry `moved` = value + error - event.rho, and exports no event feature, so
+    that a NaN rho is reported through `moved`."""
+    member = replace(_MEMBER, shifted={"moved": _SHIFT}, significances=significances or {}, nullable=nullable)
+    side = replace(_SIDE, event=(), lists={"member": member})
+    return JetExportConfig({"truth": side, "reco_a": side, "reco_b": side})
+
+
+def test_shifted_is_value_plus_add_minus_the_event_value_of_each_row(tmp_path):
+    """Rows of different length with different event values, passed out of file order, so that a value applied to the
+    wrong row, or repeated by the wrong count, gives a different number."""
+    first = (_member(2.0, value=10.0, error=1.0), _member(1.0, value=20.0, error=2.0))
+    second = (_member(1.0, value=30.0, error=3.0),)
+    rows = _three_sides(
+        [
+            _row(2, 0, 0, second, event={"rho": 5.0}),
+            _row(1, 0, 0, first, event={"rho": 1.5}),
+            _row(3, 0, 0, (), event={"rho": 100.0}),
+        ]
+    )
+    with h5py.File(_write(tmp_path, rows, _shift_config())) as file:
+        group = file["reco_a/member"]
+        assert group["moved"][()].tolist() == [[9.5, 20.5, 0.0], [28.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+        assert group["moved"].dtype == np.float32
+        assert group["value"][()].tolist() == [[10.0, 20.0, 0.0], [30.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+
+
+def test_shifted_can_be_the_value_of_a_significance(tmp_path):
+    members = (_member(2.0, value=9.0, error=1.0, cov=[100.0, 4.0]),)
+    significances = {"sig": Significance("moved", variance="cov", position=1)}
+    rows = _three_sides([_row(1, 0, 0, members, event={"rho": 4.0})])
+    with h5py.File(_write(tmp_path, rows, _shift_config(significances))) as file:
+        assert file["reco_a/member/moved"][0].tolist() == [6.0, 0.0, 0.0]
+        assert file["reco_a/member/sig"][0].tolist() == [3.0, 0.0, 0.0]
+
+
+@pytest.mark.parametrize(
+    ("member_fields", "rho"),
+    [({"value": NAN}, 1.0), ({"error": NAN}, 1.0), ({}, NAN)],
+    ids=["value", "add", "event"],
+)
+def test_nan_in_any_input_propagates_to_shifted_and_its_significance(tmp_path, member_fields, rho):
+    members = (_member(2.0, **{"value": 3.0, "error": 1.0, **member_fields}), _member(1.0, value=5.0, error=1.0))
+    significances = {"sig": Significance("moved", error="error")}
+    rows = _three_sides([_row(1, 0, 0, members, event={"rho": rho})])
+    config = _shift_config(significances, frozenset({"moved", "sig", "value"}))
+    with h5py.File(_write(tmp_path, rows, config)) as file:
+        group = file["reco_a/member"]
+        assert group["moved_valid"][0].tolist()[0] is False
+        assert group["moved"][0, 0] == 0.0
+        assert group["sig_valid"][0].tolist()[0] is False
+        assert group["moved_valid"][0].tolist()[1] is (not math.isnan(rho))
+
+
+def test_nan_in_a_non_nullable_shifted_raises_naming_side_list_and_feature(tmp_path):
+    rows = _three_sides([_row(1, 0, 0, (_member(1.0),), event={"rho": NAN})])
+    with pytest.raises(ValueError, match="truth/member/moved"):
+        _write(tmp_path, rows, _shift_config())
+
+
+def test_a_null_event_record_is_no_value_in_shifted(tmp_path):
+    rows = _three_sides([_row(1, 0, 0, (_member(1.0, value=3.0, error=1.0),))])
+    rows = {side: ak.with_field(array, ak.mask(array.event, [False]), "event") for side, array in rows.items()}
+    with h5py.File(_write(tmp_path, rows, _shift_config(nullable=frozenset({"moved"})))) as file:
+        assert file["reco_a/member/moved_valid"][0].tolist() == [False, False, False]
+
+
+@pytest.mark.parametrize(
+    ("shift", "missing"),
+    [
+        (Shifted("value", "error", "not_in_event"), "event.not_in_event"),
+        (Shifted("value", "not_a_field", "rho"), "not_a_field"),
+    ],
+)
+def test_a_missing_input_of_shifted_raises_naming_it(tmp_path, shift, missing):
+    member = replace(_MEMBER, shifted={"moved": shift})
+    config = JetExportConfig({"truth": replace(_TRUTH, lists={"member": member}), "reco_a": _SIDE, "reco_b": _SIDE})
+    with pytest.raises(ValueError, match=f"truth/member.*{missing}"):
+        _write(tmp_path, _three_sides([_row(1, 0, 0, (_member(1.0),))]), config)
+
+
+def test_shifted_on_rows_without_an_event_record_raises_naming_it(tmp_path):
+    rows = _three_sides([_row(1, 0, 0, (_member(1.0),))])
+    rows["truth"] = ak.without_field(rows["truth"], "event")
+    member = replace(_MEMBER, shifted={"moved": _SHIFT})
+    config = JetExportConfig({"truth": replace(_TRUTH, lists={"member": member}), "reco_a": _SIDE, "reco_b": _SIDE})
+    with pytest.raises(ValueError, match="truth/member.*event.rho"):
+        _write(tmp_path, rows, config)
+
+
 # ---- dotted names and null records
 
 
@@ -387,7 +487,8 @@ def test_empty_side_has_every_dataset_at_shape_zero_with_the_right_types(tmp_pat
                     "member": replace(
                         _MEMBER,
                         features=("log_pt", "charge", "is_kept", "value"),
-                        significances={"sig": Significance("value", error="error")},
+                        shifted={"moved": Shifted("value", "error", "rho")},
+                        significances={"sig": Significance("moved", error="error")},
                         nullable=frozenset({"value", "sig"}),
                     )
                 },
@@ -411,6 +512,8 @@ def test_empty_side_has_every_dataset_at_shape_zero_with_the_right_types(tmp_pat
         assert group["value_valid"].dtype == bool
         assert group["sig"].dtype == np.float32
         assert group["sig_valid"].shape == (0, 3)
+        assert group["moved"].shape == (0, 3)
+        assert group["moved"].dtype == np.float32
         assert group["mask"].dtype == bool
         assert group["n_total"].shape == (0,)
         assert group["n_total"].dtype == np.int32
@@ -468,6 +571,11 @@ def test_load_jet_export_config_reads_the_declared_shape():
     assert track.significances["d0_significance"] == Significance(
         "d0", variance="raw.definingParametersCovMatrixDiag", position=0
     )
+    assert track.shifted == {"z0_wrt_pv": Shifted("z0", add="vz", subtract_event="reco_vertex_z")}
+    assert track.significances["z0_significance"] == Significance(
+        "z0_wrt_pv", variance="raw.definingParametersCovMatrixDiag", position=1
+    )
+    assert "z0" in track.features
     pf_candidate = config.sides["cms_nano"].lists["pf_candidate"]
     assert pf_candidate.significances["dz_significance"] == Significance("dz", error="dz_err")
     assert pf_candidate.nullable == {"d0", "dz", "trk_chi2", "d0_significance", "dz_significance"}

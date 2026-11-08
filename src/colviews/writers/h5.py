@@ -40,10 +40,19 @@ _ROWS_PER_CHUNK = 256
 
 
 @dataclass(frozen=True)
+class Shifted:
+    """A float32 feature of a member list: value + add - event.<subtract_event>, from its jet row's event record."""
+
+    value: str  # a member feature
+    add: str  # a member feature, in the units of `value`
+    subtract_event: str  # a field of the row's event record, in the units of `value`
+
+
+@dataclass(frozen=True)
 class Significance:
     """A float32 feature of a member list: value / error, or value / sqrt(variance[position])."""
 
-    value: str  # the member feature divided
+    value: str  # the member feature divided, or a `shifted` entry of the same list
     error: str | None = None  # the member feature holding its uncertainty, in the units of `value`
     variance: str | None = None  # or a per-member vector whose entry `position` is the uncertainty squared
     position: int | None = None
@@ -55,7 +64,8 @@ class MemberListExport:
 
     max_members: int
     features: tuple[str, ...]
-    nullable: frozenset[str] = frozenset()  # features and significances that may have no value (NaN or null)
+    nullable: frozenset[str] = frozenset()  # features, shifted and significances that may have no value (NaN or null)
+    shifted: Mapping[str, Shifted] = field(default_factory=dict)  # computed first, so a significance can use one
     significances: Mapping[str, Significance] = field(default_factory=dict)
 
 
@@ -89,6 +99,10 @@ def _parse_member_list(block: Mapping[str, Any]) -> MemberListExport:
         max_members=block["max_members"],
         features=tuple(block["features"]),
         nullable=frozenset(block.get("nullable", ())),
+        shifted={
+            name: Shifted(entry["value"], entry["add"], entry["subtract_event"])
+            for name, entry in block.get("shifted", {}).items()
+        },
         significances={
             name: _parse_significance(name, entry) for name, entry in block.get("significances", {}).items()
         },
@@ -177,10 +191,27 @@ def _float64(column: ak.Array) -> np.ndarray:
     return np.asarray(ak.to_numpy(column), dtype=np.float64)
 
 
-def _significance(members: ak.Array, entry: Significance, where: str) -> np.ndarray:
-    """value / uncertainty of every member, float32, in ak.flatten order; NaN where the uncertainty is zero or not
-    finite. Value and uncertainty must be in the same units, as views/jets_export.yaml declares."""
+def _shifted(rows: ak.Array, members: ak.Array, entry: Shifted, where: str) -> np.ndarray:
+    """value + add - event.<subtract_event> of every member, float64, in ak.flatten order; NaN if any input has none.
+
+    rows: one per jet, each with its `event` record; members: var * record, the list of those rows.
+    """
     value = _float64(ak.flatten(_column(members, entry.value, where)))
+    add = _float64(ak.flatten(_column(members, entry.add, where)))
+    of_event = _float64(_column(rows, f"event.{entry.subtract_event}", where))
+    return value + add - np.repeat(of_event, ak.to_numpy(ak.num(members)))
+
+
+def _significance(
+    members: ak.Array, entry: Significance, shifted: Mapping[str, np.ndarray], where: str,
+) -> np.ndarray:
+    """value / uncertainty of every member, float32, in ak.flatten order; NaN where the uncertainty is zero or not
+    finite. Value and uncertainty must be in the same units, as views/jets_export.yaml declares. shifted: name -> flat
+    float64 values of the list's `shifted` entries, any of which can be the value."""
+    if entry.value in shifted:
+        value = shifted[entry.value]
+    else:
+        value = _float64(ak.flatten(_column(members, entry.value, where)))
     if entry.error is not None:
         error = _float64(ak.flatten(_column(members, entry.error, where)))
     else:
@@ -219,11 +250,16 @@ def _write_one_per_row(
             _write_dataset(group, f"{name}_valid", has_value)
 
 
-def _write_member_list(group: h5py.Group, members: ak.Array, config: MemberListExport, where: str) -> None:
+def _write_member_list(
+    group: h5py.Group, rows: ak.Array, list_name: str, config: MemberListExport, side: str,
+) -> None:
     """One list: members sorted by decreasing log_pt (NaN last, ties in source order), truncated to max_members.
 
-    Padding is 0, and False for bools. A member's position in the padded row is its rank in the sort.
+    rows: the side's rows in file order. Padding is 0, and False for bools. A member's position in the padded row is its
+    rank in the sort.
     """
+    where = f"{side}/{list_name}"
+    members = rows[list_name]
     n_total = ak.to_numpy(ak.num(members)).astype(np.int32)
     row = np.repeat(np.arange(len(n_total), dtype=np.int64), n_total)
     # lexsort is stable, and numpy sorts NaN last, so -log_pt is decreasing pT with ties in source order.
@@ -238,10 +274,14 @@ def _write_member_list(group: h5py.Group, members: ak.Array, config: MemberListE
         result[filled] = values[order][kept]
         return result
 
+    shifted = {name: _shifted(rows, members, entry, where) for name, entry in config.shifted.items()}
     flat_features: dict[str, ak.Array | np.ndarray] = {
         name: ak.flatten(_column(members, name, where)) for name in config.features
     }
-    flat_features |= {name: _significance(members, entry, where) for name, entry in config.significances.items()}
+    flat_features |= {name: values.astype(np.float32) for name, values in shifted.items()}
+    flat_features |= {
+        name: _significance(members, entry, shifted, where) for name, entry in config.significances.items()
+    }
     for name, flat in flat_features.items():
         values, has_value = _checked_values(flat, name in config.nullable, where, name)
         _write_dataset(group, name, padded(values))
@@ -263,7 +303,7 @@ def _write_side(group: h5py.Group, rows: ak.Array, config: SideExport, side: str
     if config.event:
         _write_one_per_row(group.create_group("event"), rows.event, config.event, config.nullable, f"{side}/event")
     for name, member_list in config.lists.items():
-        _write_member_list(group.create_group(name), rows[name], member_list, f"{side}/{name}")
+        _write_member_list(group.create_group(name), rows, name, member_list, side)
 
 
 def write_jet_export(

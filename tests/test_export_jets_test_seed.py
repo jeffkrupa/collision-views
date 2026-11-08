@@ -13,7 +13,7 @@ import uproot
 
 from colviews import __version__
 from colviews.cli import main
-from colviews.writers.h5 import MemberListExport, load_jet_export_config
+from colviews.writers.h5 import MemberListExport, Shifted, load_jet_export_config
 
 SAMPLE_NAME = "prod100k_v1_ttbar_13TeV"
 SEED = 1001341
@@ -112,10 +112,24 @@ def _assert_stored(
     assert not stored[n_members:].any(), where
 
 
-def _significance_expected(side: str, list_name: str, name: str, members: ak.Array) -> np.ndarray:
-    """A significance, recomputed from the same Parquet rows for the feature's own definition in the YAML."""
-    entry = CONFIG.sides[side].lists[list_name].significances[name]
+def _shifted_expected(side_rows: ak.Array, list_name: str, entry: Shifted) -> np.ndarray:
+    """value + add - event.<subtract_event>, float64, flat, in the order of the Parquet rows' members."""
+    members = ak.flatten(side_rows[list_name])
+    n_members = ak.to_numpy(ak.num(side_rows[list_name]))
+    of_event = np.repeat(ak.to_numpy(side_rows["event"][entry.subtract_event]).astype(np.float64), n_members)
     value = ak.to_numpy(_field(members, entry.value)).astype(np.float64)
+    return value + ak.to_numpy(_field(members, entry.add)).astype(np.float64) - of_event
+
+
+def _significance_expected(side: str, list_name: str, name: str, side_rows: ak.Array) -> np.ndarray:
+    """A significance, recomputed from the same Parquet rows for the feature's own definition in the YAML."""
+    config = CONFIG.sides[side].lists[list_name]
+    entry = config.significances[name]
+    members = ak.flatten(side_rows[list_name])
+    if entry.value in config.shifted:
+        value = _shifted_expected(side_rows, list_name, config.shifted[entry.value])
+    else:
+        value = ak.to_numpy(_field(members, entry.value)).astype(np.float64)
     if entry.error is not None:
         error = ak.to_numpy(_field(members, entry.error)).astype(np.float64)
     else:
@@ -135,7 +149,11 @@ def test_round_trip_of_every_list(file, rows, side, list_name):
     first = np.cumsum(n_members) - n_members
     flat = ak.flatten(members)
     flat_values = {name: ak.to_numpy(_field(flat, name)) for name in config.features}
-    flat_values |= {name: _significance_expected(side, list_name, name, flat) for name in config.significances}
+    for name, entry in config.shifted.items():
+        flat_values[name] = _shifted_expected(rows[side], list_name, entry).astype(np.float32)
+    flat_values |= {name: _significance_expected(side, list_name, name, rows[side]) for name in config.significances}
+    for name, values in flat_values.items():
+        assert group[name.replace(".", "_")].dtype == values.dtype, f"{side}/{list_name}/{name}"
     assert np.array_equal(group["n_total"][()], n_members[parquet_rows])
     assert np.array_equal(np.count_nonzero(group["mask"][()], axis=1), n_members[parquet_rows])
     assert (n_members <= config.max_members).all(), "the export would truncate jets on the test seed"
@@ -206,49 +224,69 @@ def test_rows_after_n_paired_are_in_event_and_jet_order(file):
 
 
 @pytest.fixture(scope="module")
-def raw_tracks(testdata: Path) -> dict[int, list[tuple[float, float, list[float]]]]:
-    """event_number -> (d0, z0, diagonal of the track covariance) of each InDetTrackParticle, from the PHYSLITE file."""
+def raw_tracks(testdata: Path) -> dict[int, tuple[float, list[tuple[float, float, float, list[float]]]]]:
+    """event_number -> (z of the primary vertex, then (d0, z0, vz, diagonal of the covariance) of each
+    InDetTrackParticle), all from the PHYSLITE file's own branches. The primary vertex is the one of vertexType 1."""
     with uproot.open(testdata / "atlas/DAOD_PHYSLITE.out.pool.root") as root_file:
         stored = root_file["CollectionTree"].arrays(
             [
                 "EventInfoAuxDyn.eventNumber",
+                "PrimaryVerticesAuxDyn.z",
+                "PrimaryVerticesAuxDyn.vertexType",
                 TRACK_BRANCH.format("d0"),
                 TRACK_BRANCH.format("z0"),
+                TRACK_BRANCH.format("vz"),
                 TRACK_BRANCH.format("definingParametersCovMatrixDiag"),
             ],
             library="ak",
         )
+    primary_z = ak.firsts(stored["PrimaryVerticesAuxDyn.z"][stored["PrimaryVerticesAuxDyn.vertexType"] == 1])
     return {
-        int(number): list(zip(d0, z0, cov))
-        for number, d0, z0, cov in zip(
+        int(number): (vertex_z, list(zip(d0, z0, vz, cov)))
+        for number, vertex_z, d0, z0, vz, cov in zip(
             stored["EventInfoAuxDyn.eventNumber"].tolist(),
+            primary_z.tolist(),
             stored[TRACK_BRANCH.format("d0")].tolist(),
             stored[TRACK_BRANCH.format("z0")].tolist(),
+            stored[TRACK_BRANCH.format("vz")].tolist(),
             stored[TRACK_BRANCH.format("definingParametersCovMatrixDiag")].tolist(),
         )
     }
 
 
 def test_atlas_significances_are_recomputed_from_the_raw_branch(file, raw_tracks):
-    """d0 over the square root of the first covariance entry (mm over sqrt(mm^2)), z0 over the second, for many tracks
-    matched by their exact stored d0 and z0."""
+    """d0 over the square root of the first covariance entry (mm over sqrt(mm^2)), and z0 + vz - z of the primary vertex
+    over the second, for many tracks matched by their exact stored d0 and z0."""
     group = file["atlas_physlite/track"]
     event_numbers = file["atlas_physlite/key/event_number"][()]
     mask = group["mask"][()]
     d0, z0 = group["d0"][()], group["z0"][()]
+    z0_wrt_pv = group["z0_wrt_pv"][()]
     d0_significance, z0_significance = group["d0_significance"][()], group["z0_significance"][()]
     n_checked = 0
     for row in range(len(mask)):
-        tracks = raw_tracks[int(event_numbers[row])]
+        vertex_z, tracks = raw_tracks[int(event_numbers[row])]
         for position in np.flatnonzero(mask[row]):
             track_d0, track_z0 = float(d0[row, position]), float(z0[row, position])
             matches = [track for track in tracks if track[0] == track_d0 and track[1] == track_z0]
             assert len(matches) == 1, f"row {row}: no unique raw track for d0 {track_d0}"
-            _, _, covariance = matches[0]
+            _, _, track_vz, covariance = matches[0]
+            shifted_z0 = track_z0 + track_vz - vertex_z
+            assert z0_wrt_pv[row, position] == pytest.approx(shifted_z0, rel=1e-4, abs=1e-5)
             assert d0_significance[row, position] == pytest.approx(track_d0 / math.sqrt(covariance[0]), rel=1e-5)
-            assert z0_significance[row, position] == pytest.approx(track_z0 / math.sqrt(covariance[1]), rel=1e-5)
+            assert z0_significance[row, position] == pytest.approx(
+                shifted_z0 / math.sqrt(covariance[1]), rel=1e-4, abs=1e-4
+            )
             n_checked += 1
     assert n_checked > 1000
+
+
+def test_atlas_charged_constituent_tracks_have_z0_significance_of_order_one(file):
+    """Tracks from the primary vertex: z0 relative to it is compatible with its uncertainty, which z0 alone is not."""
+    group = file["atlas_physlite/track"]
+    constituent = group["mask"][()] & group["is_constituent"][()]
+    assert np.count_nonzero(constituent) > 1000
+    assert np.median(np.abs(group["z0_significance"][()][constituent])) < 1
 
 
 def test_cms_pf_candidate_track_detail_features_are_valid_together(file):
