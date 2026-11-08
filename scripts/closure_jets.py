@@ -135,8 +135,9 @@ def measure_closure(sample_directory: Path) -> dict[str, Measurement]:
             "ATLAS matched-jet response", f"mean reco pt / truth pt, {table_pairs}",
             _mean_response(atlas_rows, atlas_partners), 0.969, 3, len(atlas_rows),
         ),
-        "cms_response": Measurement(
-            "CMS matched-jet response", "mean reco pt / truth pt, nearest reco jet of the source list, dR < 0.3",
+        "cms_response_nearest_source_jet": Measurement(
+            "CMS matched-jet response, nearest source jet (not the jet table's pairs)",
+            "mean reco pt / truth pt, nearest reco jet of the source list, dR < 0.3",
             cms_nearest, 1.017, 3, n_cms_nearest,
         ),
         "cms_response_jet_table": Measurement(
