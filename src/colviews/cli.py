@@ -135,6 +135,7 @@ def _write_seed_view(
     files = sorted({row[f"{source}_file"] for source in sources for row in rows})
     generation = _generation_of_converted_files([sample_directory / file for file in files])
     metadata = provenance_metadata(config, seed, generation, ",".join(files))
+    metadata[ABSENT_COLLECTIONS_KEY] = _absent_in_sources(sample_directory, rows, sources)
     view = build_event_view(
         {source: _paired_events(sample_directory, rows, source) for source in sources},
         view_config.object_lists,

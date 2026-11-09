@@ -20,9 +20,9 @@ from colviews.samples import GenerationProvenance, SampleConfig
 # awkward keeps its own schema description under this prefix, which ak.from_parquet reads back.
 _AWKWARD_METADATA_PREFIX = b"ak:"
 
-# On a source Parquet file: the canonical collections its input does not store, sorted and comma-joined. On a jet-view
-# file and an h5 export: their union over the seed's sources, as <source>:<collection>. Empty when none (see
-# docs/DESIGN.md).
+# On a source Parquet file: the canonical collections its input does not store, sorted and comma-joined. On an
+# event-view file, a jet-view file and an h5 export: their union over the seed's sources, as <source>:<collection>.
+# Empty when none (see docs/DESIGN.md).
 ABSENT_COLLECTIONS_KEY = "colviews.absent_collections"
 
 
