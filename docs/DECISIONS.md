@@ -236,3 +236,43 @@ truncation.
 **One unexplained hang, for M4.** Throwaway read-only scripts pinned to one CPU with `taskset` printed their output and did not exit, even
 one importing only awkward. No real command reproduces it: `build truth`, `build jets`, `pair` and `build events` exit normally when
 pinned. Check it under real Slurm binding.
+
+## Made after the jet-level report (2026-11-09)
+
+**C8. CMS matched-jet response on the jet table: 1.015, not 1.017.** Lead accepted; closes Q3. The table keeps one-to-one matching. The
+brief's 1.017 is the nearest-match number, which counts one CMS jet for two truth jets (Q3).
+
+**D24. Jets led by a prompt muon stay truth jets.** Lead accepted; closes Q4.
+
+**D25. The vertex fields stay non-nullable.** Closes Q5. The lead accepted making them nullable subject to measuring how often it
+happens, and it does not happen: over all 400,000 events of the NERSC block (7 processes, every local file) every event has exactly one
+ATLAS vertex of `vertexType` 1, and CMS has `PV_npvs` ≥ 1, `PV_npvsGood` ≥ 1 and `PV_ndof` > 0 throughout. The export stays strict, so one
+would be loud. The 100,000 S3DF events were not counted.
+
+**D26. Next is the jet level over the production.** Lead accepted. A probe of 37 seeds (all 7 processes, both blocks; copied to
+`/pscratch/sd/j/jkrupa/collision-views/tmp/scale-probe`, unmodified CLI, login node) and scans of all 4,000 local NERSC files, one-off
+and unreviewed, measured:
+- Time per seed, one core, the five stages to the h5 file: 5.7 (Z) to 7.5 s (tt̄). `convert` is 80 % of it. 7.5 core-hours for the NERSC
+  block, 9.4 for 5,000 seeds. Peak memory 0.64 GB (`build jets`).
+- EOS to Perlmutter with the production's fetch script: about 12 s to list a seed and 9 s per HepMC file, serial; 8 parallel copies scale
+  almost linearly (24 seeds in 79 s). The local check copies already hold PHYSLITE and NanoAOD for all 4,000 NERSC seeds, so that block
+  needs only its 34 GB of HepMC from EOS. Staging replaces direct `root://` reading for this run.
+- Output for the real mix of processes: jet table 16 GB for the NERSC block, 20 GB for 500k (the 24 GB in D16 was tt̄ alone; Z is 9–13
+  kB/event, high-pT QCD 66); per-source Parquet 106 GB for the NERSC block.
+
+**What stops the run today (found by the probe; the test seed shows none of them).**
+1. A PHYSLITE file whose container is empty in all 100 events has no `AuxDyn` branches for it, and `convert` raises. 128 of the 4,000 NERSC
+   seeds, all Z: `AnalysisLargeRJets` in 105, `AnalysisMuons` in 26 (3 have both). A plain reader bug.
+2. ATLAS neutral flow elements and topo-clusters can have negative pT or energy (−0.008 to −0.34 GeV; 7 of 249,860 members), so `log_pt`
+   or `log_energy` is NaN and the export raises. 6 of the 21 NERSC probe seeds. These are real values and 6 of the 7 are not constituents.
+   Under T12's rule the features are `nullable`, which is a config change. Running the real export with each failure relaxed found no
+   other feature behind them.
+3. `convert` and `export jets` stop the whole sample at the first bad seed, so the batch step must isolate seeds and report them.
+4. Padding limits: 4.35 % of truth jets in QCD 1800–2400 exceed `max_members` (90; largest 150), reco lists ≤ 0.4 %. Re-derive them.
+5. Only tt̄ has a sample config.
+
+**Q6. The S3DF block (for the lead).** Commit `e7b355d`, before `2af506a`, so its NanoAOD lacks 71 branches (`Track_*`, `PFCluster*`) and
+`convert` raises on every S3DF seed (14 of 14 probed). Twelve of its seeds have no `cms/step6_nano.root` (listed on EOS 2026-11-09):
+ttbar 1000139, 1000158–1000162, 1000269–1000271, 1000439; zmumu 1020021; qcd470to600 1050015. 1000439 also has no `PROVENANCE`. The operator's
+record (S3DF provenance, 2026-11-09) treats them as final unless resubmitted. Seeds 1000367 and 1020008 failed and were recovered: both are complete. Its
+final completeness and physics checks are recorded as not done.

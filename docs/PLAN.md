@@ -8,7 +8,7 @@ Task specs: `specs/`. Rules every implementer and reviewer follows: `specs/READM
 | | Content | Status |
 |---|---|---|
 | **M1** | Readers, key map, link resolver, pairing manifest, event-level Parquet on the test files; all tests green. Report: design note (`DESIGN_NOTE_M1.md`), events/s per core, size per event with and without pile-up candidates | **done 2026-11-08, reported** |
-| M2 | Jets first (`DECISIONS.md`, D16): common truth jets, jet-level paired table, its padded h5 export, physics closure. Then truth MET and hard-process record, particle-level tables, optional METMaker step, truth-matching module | jet level done 2026-11-08 and reported; the rest waits for the lead |
+| M2 | Jets first (`DECISIONS.md`, D16): common truth jets, jet-level paired table, its padded h5 export, physics closure. Then truth MET and hard-process record, particle-level tables, optional METMaker step, truth-matching module | jet level done 2026-11-08 and reported; next is that level over the production (D26); the rest waits for the lead |
 | M3 | Loaders (paired and unpaired), tensor export beyond the jet h5 (D18), docs with the 20-line example | not started |
 | M4 | Batch submission, scale test on full `prod100k_v1` tt̄, size and runtime table | not started |
 
@@ -42,6 +42,17 @@ Status values: – (not specified), specified, implementing, in review, changes 
 | T11 | 2 | Jet-level view and `build jets`, with the contents of D17 | T9, T10 | merged (cb10fe0) |
 | T12 | 3 | Padded h5 export of the jet table, with masks and the paired flag | T11 | merged (0d8735f) |
 | T13 | 3 | Physics-closure table from the brief, on the test seed | T11 | merged (d30ab62) |
+
+## Jet level over the production (D26), not started
+
+Waits for the lead's answer on the S3DF block (Q6).
+
+| ID | Task | Status |
+|---|---|---|
+| T14 | Reader: a container empty in the whole file gives empty collections instead of raising; anything else stays loud | – |
+| T15 | Export: ATLAS negative-energy members nullable; `max_members` re-derived on a larger sample | – |
+| T16 | Sample configs for the other six processes; staging of the missing inputs; Slurm submission that isolates and reports failed seeds | – |
+| T17 | Run, validate, size and runtime table | – |
 
 ## Moved out of M1 on purpose
 
