@@ -251,6 +251,18 @@ def test_nan_log_pt_sorts_last_and_ties_keep_the_original_order(tmp_path):
 # ---- nullable
 
 
+def test_a_member_with_no_log_pt_keeps_its_row_in_the_list(tmp_path):
+    members = (_member(NAN, value=5.0), _member(2.0, value=7.0))
+    config = _with_list(replace(_MEMBER, nullable=frozenset({"log_pt"})))
+    with h5py.File(_write(tmp_path, _three_sides([_row(1, 0, 0, members)]), config)) as file:
+        group = file["reco_a/member"]
+        assert group["mask"][0].tolist() == [True, True, False]
+        assert group["log_pt"][0].tolist() == [2.0, 0.0, 0.0]
+        assert group["log_pt_valid"][0].tolist() == [True, False, False]
+        assert group["value"][0].tolist() == [7.0, 5.0, 0.0]
+        assert group["n_total"][()].tolist() == [2]
+
+
 def test_nullable_nan_becomes_zero_with_a_false_valid(tmp_path):
     members = (_member(2.0, value=NAN), _member(1.0, value=7.0))
     config = _with_list(replace(_MEMBER, nullable=frozenset({"value"})))
@@ -261,6 +273,7 @@ def test_nullable_nan_becomes_zero_with_a_false_valid(tmp_path):
         assert group["value_valid"][0].tolist() == [False, True, False]
         assert group["value_valid"].dtype == bool
         assert group["value_valid"].shape == group["value"].shape
+        assert _unexpected_missing(file) == {}
 
 
 def test_nan_in_a_non_nullable_member_feature_is_zero_and_counted(tmp_path):
@@ -300,8 +313,9 @@ def test_a_null_log_pt_sorts_last_and_is_counted(tmp_path):
 
 def test_a_missing_value_beyond_max_members_is_not_counted(tmp_path):
     """The count is of entries in the file, and a member truncated away is not one."""
-    members = (_member(4.0), _member(3.0), _member(2.0), _member(1.0, value=NAN))
+    members = (_member(1.0, value=NAN), _member(4.0), _member(3.0), _member(2.0))
     with h5py.File(_write(tmp_path, _three_sides([_row(1, 0, 0, members)]))) as file:
+        assert file["reco_a/member/log_pt"][0].tolist() == [4.0, 3.0, 2.0]
         assert file["reco_a/member/n_total"][()].tolist() == [4]
         assert _unexpected_missing(file) == {}
 
@@ -324,6 +338,33 @@ def test_nullable_jet_feature_gets_a_valid_array(tmp_path):
     with h5py.File(_write(tmp_path, rows, config)) as file:
         assert file["reco_a/jet/pt"][()].tolist() == [0.0]
         assert file["reco_a/jet/pt_valid"][()].tolist() == [False]
+        assert _unexpected_missing(file) == {}
+
+
+def test_nullable_event_feature_gets_a_valid_array(tmp_path):
+    config = JetExportConfig({**CONFIG.sides, "reco_a": replace(_SIDE, nullable=frozenset({"rho"}))})
+    rows = _three_sides([_row(1, 0, 0)])
+    rows["reco_a"] = _rows([_row(1, 0, 0, event={"rho": NAN})])
+    with h5py.File(_write(tmp_path, rows, config)) as file:
+        assert file["reco_a/event/rho"][()].tolist() == [0.0]
+        assert file["reco_a/event/rho_valid"][()].tolist() == [False]
+        assert _unexpected_missing(file) == {}
+
+
+def test_a_nullable_name_not_exported_by_its_list_raises_naming_side_list_and_name(tmp_path):
+    rows = _three_sides([_row(1, 0, 0, (_member(1.0, value=NAN),))])
+    with pytest.raises(ValueError, match="truth/member.*valu"):
+        _write(tmp_path, rows, _with_list(replace(_MEMBER, nullable=frozenset({"valu"}))))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_nullable_name_not_exported_by_its_side_raises_naming_side_and_name(tmp_path):
+    rows = _three_sides([_row(1, 0, 0)])
+    rows["reco_a"] = _rows([_row(1, 0, 0, pt=NAN)])
+    config = JetExportConfig({**CONFIG.sides, "reco_a": replace(_SIDE, nullable=frozenset({"ptt"}))})
+    with pytest.raises(ValueError, match="reco_a.*ptt"):
+        _write(tmp_path, rows, config)
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_a_missing_field_raises_naming_it(tmp_path):

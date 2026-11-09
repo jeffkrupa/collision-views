@@ -27,12 +27,12 @@ N_TRUTH_JETS_WITH_BOTH_PARTNERS = 559  # D20
 TRACK_BRANCH = "InDetTrackParticlesAux./InDetTrackParticlesAux.{}"
 
 
-def _output_path(sample_directory: Path) -> Path:
-    return sample_directory / "export" / "jets" / f"seed{SEED}.h5"
+def _output_path(sample_directory: Path, seed: int = SEED) -> Path:
+    return sample_directory / "export" / "jets" / f"seed{seed}.h5"
 
 
-def _view_path(sample_directory: Path, side: str) -> Path:
-    return sample_directory / "views" / "jets" / side / f"seed{SEED}.parquet"
+def _view_path(sample_directory: Path, side: str, seed: int = SEED) -> Path:
+    return sample_directory / "views" / "jets" / side / f"seed{seed}.parquet"
 
 
 @pytest.fixture(scope="module")
@@ -351,9 +351,13 @@ def test_a_seed_with_nothing_unexpected_missing_logs_no_such_line(sample_directo
 def test_unexpected_missing_is_logged_naming_the_file_and_feature_after_every_wrote_line(
     sample_directory, tmp_path, capsys
 ):
-    """A NaN put into one jet of the view: the command goes on, the file counts it, and the log says so at the end."""
+    """Two seeds, the first exported with a NaN put into one jet of its view and the second clean: the command goes on,
+    the first file counts it, and the log says so after the second seed's `wrote` line."""
     out = _copy_of_views(sample_directory, tmp_path / "out")
-    view = _view_path(out / SAMPLE_NAME, "atlas_physlite")
+    sample = out / SAMPLE_NAME
+    for side in SIDES:
+        shutil.copy(_view_path(sample, side), _view_path(sample, side, SEED + 1))
+    view = _view_path(sample, "atlas_physlite")
     rows = ak.from_parquet(view)
     pt = ak.to_numpy(rows.pt).copy()
     pt[0] = np.nan
@@ -361,10 +365,15 @@ def test_unexpected_missing_is_logged_naming_the_file_and_feature_after_every_wr
 
     capsys.readouterr()
     assert main(["export", "jets", SAMPLE_NAME, "--out", str(out)]) == 0
-    last_line = capsys.readouterr().err.splitlines()[-1]
-    output = _output_path(out / SAMPLE_NAME)
-    assert str(output) in last_line
-    assert "atlas_physlite/jet/pt: 1" in last_line
+    logged = capsys.readouterr().err.splitlines()
+    assert len(logged) == 3
+    output = _output_path(sample)
+    assert logged[0].startswith(f"wrote {output}:")
+    assert logged[1].startswith(f"wrote {_output_path(sample, SEED + 1)}:")
+    assert logged[2].startswith(f"{output}:")
+    assert "atlas_physlite/jet/pt: 1" in logged[2]
+    with h5py.File(_output_path(sample, SEED + 1)) as handle:
+        assert handle.attrs["colviews.unexpected_missing"] == "{}"
     with h5py.File(output) as handle:
         assert handle.attrs["colviews.unexpected_missing"] == '{"atlas_physlite/jet/pt": 1}'
         assert np.count_nonzero(handle["atlas_physlite/jet/pt"][()] == 0) == 1

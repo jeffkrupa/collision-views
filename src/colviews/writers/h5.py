@@ -17,8 +17,8 @@ as 0, with False in its companion bool `<feature>_valid` of the same shape. In a
 significances included, it is also written as 0, with no companion, and counted: the root attribute
 colviews.unexpected_missing is a JSON object, with sorted keys, from `<side>/<list or jet or event>/<feature>` (the
 feature as named in the file) to the number of such entries in the file, and `{}` when there are none. Mistakes in the
-configuration or in the structure of the input still raise: a feature that does not exist in the rows, a key on two
-rows of a side.
+configuration or in the structure of the input still raise: a feature that does not exist in the rows, a `nullable`
+entry that names no exported feature, a key on two rows of a side.
 
 Row order is the pairing. On every side the first n_paired rows are the complete triplets, a truth jet with a partner on
 every reconstruction side, and row i < n_paired of every side is the same triplet, ordered by (event_number, pair_id).
@@ -135,6 +135,22 @@ def load_jet_export_config() -> JetExportConfig:
         )
     except (KeyError, TypeError) as error:
         raise ValueError(f"views/jets_export.yaml: missing {error}") from error
+
+
+def _check_nullable_names(config: JetExportConfig) -> None:
+    """Raises ValueError naming side, list and name if a `nullable` entry is not exported by its list or side.
+
+    A misspelt entry must not pass as a feature with no `_valid` flag, whose missing values are only counted.
+    """
+    for side, side_config in config.sides.items():
+        unknown = sorted(side_config.nullable - {*side_config.jet, *side_config.event})
+        if unknown:
+            raise ValueError(f"{side}: nullable names {unknown}, not among its jet and event features")
+        for name, member_list in side_config.lists.items():
+            exported = {*member_list.features, *member_list.shifted, *member_list.significances}
+            unknown = sorted(member_list.nullable - exported)
+            if unknown:
+                raise ValueError(f"{side}/{name}: nullable names {unknown}, not among its features")
 
 
 def _row_order(rows: Mapping[str, ak.Array]) -> tuple[dict[str, np.ndarray], int]:
@@ -335,8 +351,9 @@ def write_jet_export(
     rows: side -> the jet rows of views.jets.build_jet_view; units are theirs (GeV, mm, rad; `raw` keeps native units).
     metadata: the provenance keys of docs/DESIGN.md. A NaN or null is written as the module docstring says. Raises
     ValueError, leaving `path` untouched, if a key appears on two rows of a side or, naming side, list and feature, if a
-    declared field is absent.
+    declared field is absent or a `nullable` entry is not exported.
     """
+    _check_nullable_names(config)
     order, n_paired = _row_order({side: rows[side] for side in config.sides})
     unexpected_missing: dict[str, int] = {}
     path.parent.mkdir(parents=True, exist_ok=True)
