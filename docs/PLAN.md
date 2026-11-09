@@ -43,16 +43,17 @@ Status values: – (not specified), specified, implementing, in review, changes 
 | T12 | 3 | Padded h5 export of the jet table, with masks and the paired flag | T11 | merged (0d8735f) |
 | T13 | 3 | Physics-closure table from the brief, on the test seed | T11 | merged (d30ab62) |
 
-## Jet level over the production (D26), not started
+## Jet level over the production (D26, D27)
 
-Waits for the lead's answer on the S3DF block (Q6).
+T17 and T18 wait for the lead's answers on the site and the S3DF block (Q6).
 
-| ID | Task | Status |
-|---|---|---|
-| T14 | Reader: a container empty in the whole file gives empty collections instead of raising; anything else stays loud | – |
-| T15 | Export: ATLAS negative-energy members nullable; `max_members` re-derived on a larger sample | – |
-| T16 | Sample configs for the other six processes; staging of the missing inputs; Slurm submission that isolates and reports failed seeds | – |
-| T17 | Run, validate, size and runtime table | – |
+| ID | Wave | Task | Depends on | Status |
+|---|---|---|---|---|
+| T14 | 0 | Reader: a collection absent from a file reads as empty and is recorded | – | specified |
+| T15 | 0 | Export: a missing value never stops it; negative-energy members flagged; truth list 120 | – | specified |
+| T16 | 1 | A seed that fails is skipped and listed across the CLI; sample configs for the other six processes | T14 | – |
+| T17 | 2 | Staging of the missing inputs; batch submission | T16 | – |
+| T18 | 3 | Run, validate, size and runtime table | T17 | – |
 
 ## Moved out of M1 on purpose
 

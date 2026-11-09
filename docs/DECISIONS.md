@@ -246,8 +246,8 @@ brief's 1.017 is the nearest-match number, which counts one CMS jet for two trut
 
 **D25. The vertex fields stay non-nullable.** Closes Q5. The lead accepted making them nullable subject to measuring how often it
 happens, and it does not happen: over all 400,000 events of the NERSC block (7 processes, every local file) every event has exactly one
-ATLAS vertex of `vertexType` 1, and CMS has `PV_npvs` ≥ 1, `PV_npvsGood` ≥ 1 and `PV_ndof` > 0 throughout. The export stays strict, so one
-would be loud. The 100,000 S3DF events were not counted.
+ATLAS vertex of `vertexType` 1, and CMS has `PV_npvs` ≥ 1, `PV_npvsGood` ≥ 1 and `PV_ndof` > 0 throughout. No `_valid` flags are added for
+them; under D27 one would be written as 0 and counted. The 100,000 S3DF events were not counted.
 
 **D26. Next is the jet level over the production.** Lead accepted. A probe of 37 seeds (all 7 processes, both blocks; copied to
 `/pscratch/sd/j/jkrupa/collision-views/tmp/scale-probe`, unmodified CLI, login node) and scans of all 4,000 local NERSC files, one-off
@@ -276,3 +276,12 @@ and unreviewed, measured:
 ttbar 1000139, 1000158–1000162, 1000269–1000271, 1000439; zmumu 1020021; qcd470to600 1050015. 1000439 also has no `PROVENANCE`. The operator's
 record (S3DF provenance, 2026-11-09) treats them as final unless resubmitted. Seeds 1000367 and 1020008 failed and were recovered: both are complete. Its
 final completeness and physics checks are recorded as not done.
+
+**D27. Missing data never stops the run.** Lead's decision, replacing the strict rule of T12.
+- A collection absent from a file reads as empty, and the file's provenance names it (T14). The files are not empty: all 128 PHYSLITE files of D26 item 1 have their 100 events.
+- An undefined value is written as 0. Where it is expected the feature has a `_valid` flag (ATLAS negative-energy members); otherwise it is counted per file (T15).
+- A seed that cannot be processed is skipped and listed, and the others carry on (T16).
+- Mistakes in the configuration, such as a feature name that does not exist, still raise.
+- Truth particle lists are padded to 120. The lead does not care about members beyond the limits, so the others stay as they are and D26 item 4 is closed.
+
+**Site.** This work runs on NERSC Perlmutter, where EOS is not mounted, which is the only reason for copying from EOS (D26).
