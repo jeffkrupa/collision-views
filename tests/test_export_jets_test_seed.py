@@ -328,6 +328,7 @@ def test_records_provenance(file):
         "colviews.seed": str(SEED),
         "colviews.version": __version__,
         "colviews.input_file": expected_inputs,
+        "colviews.absent_collections": "",
         "colviews.unexpected_missing": "{}",
         "n_paired": file.attrs["n_paired"],
     }

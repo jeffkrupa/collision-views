@@ -10,7 +10,7 @@ import pytest
 import uproot
 
 from colviews.schema import SourceSchema, parse_schema
-from colviews.sources.uproot_common import is_numeric_branch, iterate_tree, uncovered_branches
+from colviews.sources.uproot_common import absent_collections, is_numeric_branch, iterate_tree, uncovered_branches
 
 # Five events out of file order, one of them without jets. Energies in MeV, lengths in mm.
 EVENT = np.array([503, 501, 505, 502, 504], dtype=np.uint64)
@@ -258,6 +258,78 @@ def test_collection_with_nothing_to_read_raises_naming_it(tree_path: str) -> Non
 
     with pytest.raises(ValueError, match="Muon"):
         read_all(tree_path, schema)
+
+
+# A collection absent from the file (docs/specs/T14-absent-collections.md)
+
+WITH_ABSENT_MUON = (
+    SCHEMA
+    + """\
+  muon:
+    container: Muon
+    fields:
+      pt: {branch: pt, unit: energy}
+      pdg_id: {branch: pdgId, unit: none, type: int32}
+      hits: {branch: hits, unit: none, type: uint8}
+      is_loose: {branch: looseId, unit: none, type: bool}
+"""
+)
+ABSENT_MUON_TYPE = "var * {pt: float32, pdg_id: int32, hits: uint8, is_loose: bool}"
+
+
+def test_absent_collection_is_empty_in_every_event_of_every_chunk(tree_path: str) -> None:
+    chunks = [events for events, _ in iterate_tree(tree_path, schema_of(WITH_ABSENT_MUON), 2, cms_members)]
+
+    assert [len(chunk) for chunk in chunks] == [2, 2, 1]
+    for chunk in chunks:
+        assert ak.to_list(chunk.muon) == [[]] * len(chunk)
+        assert str(ak.type(chunk.muon)) == f"{len(chunk)} * {ABSENT_MUON_TYPE}"
+    assert ak.fields(chunks[0]) == ["event_number", "entry", "event", "jet", "muon"]
+    assert "raw" not in ak.fields(chunks[0].muon)
+
+
+def test_absent_collection_leaves_the_other_collections_as_they_were(tree_path: str) -> None:
+    with_muon = read_all(tree_path, schema_of(WITH_ABSENT_MUON))
+    without = read_all(tree_path, schema_of())
+
+    assert ak.to_list(with_muon.jet) == ak.to_list(without.jet)
+    assert ak.to_list(with_muon.event) == ak.to_list(without.event)
+
+
+def test_absent_collections_lists_the_names_sorted(tree_path: str) -> None:
+    schema = schema_of(
+        WITH_ABSENT_MUON
+        + "  electron:\n    container: Electron\n    fields:\n      pt: {branch: pt, unit: energy}\n"
+    )
+    with uproot.open(tree_path) as file:
+        names = file["Events"].keys()
+
+    assert absent_collections(names, schema, cms_members) == ["electron", "muon"]
+
+
+def test_a_collection_with_any_member_and_a_declared_field_missing_still_raises(tmp_path: Path) -> None:
+    data = {
+        "event": EVENT,
+        "rho": RHO,
+        "Jet": ak.zip(jet_columns()),
+        "Muon": ak.zip({"pt": jagged(JET_PT, np.float32)}),  # the schema also declares pdgId, hits and looseId
+    }
+    with pytest.raises(ValueError, match="pdgId"):
+        read_all(_write_tree(tmp_path, data), schema_of(WITH_ABSENT_MUON))
+
+
+def test_event_record_with_no_member_in_the_file_still_raises(tmp_path: Path) -> None:
+    """cms_members finds nothing for the event record here (no event, run or rho): it is never an absent collection."""
+    schema = schema_of(SCHEMA.replace("event_number: event", "event_number: other"))
+    data = {"other": EVENT, "Jet": ak.zip(jet_columns())}
+
+    with pytest.raises(ValueError, match="rho"):
+        read_all(_write_tree(tmp_path, data), schema)
+
+
+def test_missing_extra_branch_still_raises(tree_path: str) -> None:
+    with pytest.raises(ValueError, match="notThere"):
+        list(iterate_tree(tree_path, schema_of(), 100, cms_members, extra_branches=["notThere"]))
 
 
 def test_ignore_rule_excludes_a_member_from_raw(tree_path: str) -> None:

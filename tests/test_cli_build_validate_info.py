@@ -53,7 +53,24 @@ def test_build_events_records_provenance(view_file):
         "colviews.seed": str(SEED),
         "colviews.version": __version__,
         "colviews.input_file": ",".join(sorted(f"{source}/seed{SEED}.parquet" for source in INPUT_FILES)),
+        "colviews.absent_collections": "",
     }
+
+
+def test_build_events_records_the_absent_collections_of_the_seeds_sources(good_directory, tmp_path):
+    out = tmp_path / "out"
+    shutil.copytree(good_directory, out / SAMPLE_NAME)
+    for source, absent in (("cms_nano", "muon,track"), ("atlas_physlite", "large_r_jet")):
+        path = out / SAMPLE_NAME / source / f"seed{SEED}.parquet"
+        table = pq.read_table(path)
+        metadata = {**table.schema.metadata, b"colviews.absent_collections": absent.encode()}
+        pq.write_table(table.replace_schema_metadata(metadata), path)
+
+    assert main(["build", "events", SAMPLE_NAME, "--out", str(out)]) == 0
+
+    assert read_file_metadata(_view_path(out / SAMPLE_NAME))["colviews.absent_collections"] == (
+        "atlas_physlite:large_r_jet,cms_nano:muon,cms_nano:track"
+    )
 
 
 def test_build_events_rerun_is_byte_identical(good_directory, tmp_path, view_file):

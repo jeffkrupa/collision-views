@@ -5,6 +5,9 @@
 #
 # A canonical float with no value is NaN (docs/DECISIONS.md, D14). The file stores a code for those, read_events replaces
 # the code, and the fields concerned are marked below. `raw` is left as stored.
+#
+# `type` names the canonical type of a non-float field (float32 otherwise). It is read only for a collection absent from
+# a file, which has no branch to learn it from; a test keeps every declaration equal to what the file holds.
 source: atlas_physlite
 tree: CollectionTree
 event_number: EventInfoAuxDyn.eventNumber
@@ -34,7 +37,7 @@ collections:
           eta: {branch: eta, unit: none}
           phi: {branch: phi, unit: none}
           mass: {branch: m, unit: energy}
-          matched_to_pv: {branch: matchedToPV, unit: none}
+          matched_to_pv: {branch: matchedToPV, unit: none, type: int8}
     links:
       track:  # the first entry only
         {kind: element_link_first, branch: chargedObjectLinks, targets: {InDetTrackParticles: track}}
@@ -80,10 +83,10 @@ collections:
       vz: {branch: vz, unit: length}
       chi_squared: {branch: chiSquared, unit: none}
       number_dof: {branch: numberDoF, unit: none}
-      n_pixel_hits: {branch: numberOfPixelHits, unit: none}
-      n_sct_hits: {branch: numberOfSCTHits, unit: none}
-      n_trt_hits: {branch: numberOfTRTHits, unit: none}
-      n_innermost_pixel_layer_hits: {branch: numberOfInnermostPixelLayerHits, unit: none}
+      n_pixel_hits: {branch: numberOfPixelHits, unit: none, type: uint8}
+      n_sct_hits: {branch: numberOfSCTHits, unit: none, type: uint8}
+      n_trt_hits: {branch: numberOfTRTHits, unit: none, type: uint8}
+      n_innermost_pixel_layer_hits: {branch: numberOfInnermostPixelLayerHits, unit: none, type: uint8}
     links:
       truth_particle: {kind: element_link, branch: truthParticleLink, targets: {TruthParticles: truth_particle}}
 
@@ -103,7 +106,7 @@ collections:
       phi: {branch: phi, unit: none}
       mass: {branch: m, unit: energy}
       constit_scale_pt: {branch: JetConstitScaleMomentum_pt, unit: energy}
-      jvt_pass: {branch: NNJvtPass, unit: none}
+      jvt_pass: {branch: NNJvtPass, unit: none, type: int8}
     links:
       constituent:  # the CHSG jet-finder inputs, index-aligned with the Global flow elements (docs/DECISIONS.md, D5)
         kind: element_link_list
@@ -142,16 +145,16 @@ collections:
       x: {branch: x, unit: length}
       y: {branch: y, unit: length}
       z: {branch: z, unit: length}
-      vertex_type: {branch: vertexType, unit: none}
+      vertex_type: {branch: vertexType, unit: none, type: int16}
     links:
       track: {kind: element_link_list, branch: trackParticleLinks, targets: {InDetTrackParticles: track}}
 
   truth_particle:
     container: TruthParticles
     fields:
-      pdg_id: {branch: pdgId, unit: none}
-      status: {branch: status, unit: none}
-      barcode: {branch: barcode, unit: none}
+      pdg_id: {branch: pdgId, unit: none, type: int32}
+      status: {branch: status, unit: none, type: int32}
+      barcode: {branch: barcode, unit: none, type: int32}
       px: {branch: px, unit: energy}
       py: {branch: py, unit: energy}
       pz: {branch: pz, unit: energy}

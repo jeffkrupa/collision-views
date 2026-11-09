@@ -53,6 +53,7 @@ def test_records_provenance(good_directory, side):
         "colviews.input_file": ",".join(
             sorted(f"{source}/seed{SEED}.parquet" for source in ("hepmc3", "atlas_physlite", "cms_nano", "truth"))
         ),
+        "colviews.absent_collections": "",
     }
 
 

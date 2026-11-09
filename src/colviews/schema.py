@@ -32,6 +32,9 @@ _LINK_KIND_KEYS = {
 # What a reader emits beside the collections (docs/DESIGN.md), so no collection may use these names.
 _RESERVED_COLLECTION_NAMES = ("event", "entry", "event_number")
 
+# Accepted values of a field's optional `type`.
+_FIELD_TYPES = ("bool", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "float32")
+
 
 @dataclass(frozen=True)
 class FieldSpec:
@@ -40,6 +43,9 @@ class FieldSpec:
     name: str  # canonical name
     branch: str  # raw branch name, relative to the container
     unit: str | None  # one of UNIT_KINDS, or None for dimensionless and angular fields (`unit: none` in the YAML)
+    # numpy name of the canonical type, float32 unless the YAML says otherwise. Used only for a collection absent from a
+    # file, which has no branch to learn the type from. The reader takes every other type from the file.
+    type: str = "float32"
 
 
 @dataclass(frozen=True)
@@ -165,14 +171,17 @@ def _unit_factor(units: dict[str, Any], kind: str) -> float:
 def _parse_fields(value: object, where: str) -> tuple[FieldSpec, ...]:
     fields = []
     for name, block, path in _named_blocks(value, where):
-        _check_keys(block, path, required=("branch", "unit"))
+        _check_keys(block, path, required=("branch", "unit"), optional=("type",))
         unit = _string(block, "unit", path)
         if unit != "none" and unit not in UNIT_KINDS:
             raise ValueError(f"{path}.unit: unknown unit kind {unit!r}")
         branch = _string(block, "branch", path)
         if any(field.branch == branch for field in fields):
             raise ValueError(f"{path}.branch: raw branch {branch!r} is mapped twice in this block")
-        fields.append(FieldSpec(name, branch, None if unit == "none" else unit))
+        field_type = _string(block, "type", path) or FieldSpec.type
+        if field_type not in _FIELD_TYPES:
+            raise ValueError(f"{path}.type: unknown type {field_type!r}")
+        fields.append(FieldSpec(name, branch, None if unit == "none" else unit, field_type))
     return tuple(fields)
 
 
@@ -325,7 +334,8 @@ def parse_schema(text: str, origin: str) -> SourceSchema:
     """Parse and validate YAML text. `origin` names it in error messages.
 
     Raises ValueError naming `origin` and the offending key for: an unknown key at any level; a missing required key;
-    an unknown unit name or unit kind; an unknown link kind; `tree` and `event_number` not being both null or both set;
+    an unknown unit name, unit kind or field type; an unknown link kind; `tree` and `event_number` not being both null
+    or both set;
     a link target whose collection is undeclared or whose raw container is neither that collection's nor one of its
     shallow copies'; an index_table link with several targets; a raw branch mapped twice in one `fields` block; two
     declarations producing the same column on one collection; a reserved name; an ignore rule with an empty reason.

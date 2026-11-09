@@ -4,9 +4,11 @@ import awkward as ak
 import pytest
 
 from colviews.schema import load_schema
+from colviews.sources.uproot_common import empty_lists
 from colviews.views.events import build_event_view, load_event_view_config
 
 OBJECT_LISTS = {"atlas": ["jet"], "cms": ["jet", "muon"]}
+OBJECT_LISTS_CMS_ONLY = {"cms": ["jet", "muon"]}
 
 
 def _reco(seed: int, event_numbers: list[int], first_rho: float) -> ak.Array:
@@ -34,6 +36,17 @@ def _reco(seed: int, event_numbers: list[int], first_rho: float) -> ak.Array:
             for position, number in enumerate(event_numbers)
         ]
     )
+
+
+def test_an_absent_collection_counts_zero_objects():
+    sources = {"cms": _reco(1, [11, 12], 3.0), "gen": _truth(1, [11, 12])}
+    absent = ak.zip({"pt": empty_lists(2, "float32")}, depth_limit=2)
+    sources["cms"] = ak.with_field(sources["cms"], absent, "muon")
+
+    view = build_event_view(sources, OBJECT_LISTS_CMS_ONLY, "gen", "particle")
+
+    assert ak.to_list(ak.num(view.cms.muon)) == [0, 0]
+    assert ak.fields(view.cms.muon) == ["pt"]
 
 
 def _truth(seed: int, event_numbers: list[int]) -> ak.Array:

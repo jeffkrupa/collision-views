@@ -91,6 +91,32 @@ def _find_columns(
     return _RecordColumns(collection.name, canonical, raw)
 
 
+def absent_collections(all_branches: Sequence[str], schema: SourceSchema, members: MemberLookup) -> list[str]:
+    """Canonical names, sorted, of the schema's collections the tree does not store: the member lookup finds nothing at
+    all for their container. Such a collection reads as empty (docs/DECISIONS.md, D27).
+
+    A collection declaring no field is left out, since it would have no column: iterate_tree reports it as a mistake.
+    """
+    return sorted(
+        collection.name
+        for collection in schema.collections
+        if collection.fields and not members(all_branches, collection.container)
+    )
+
+
+def empty_lists(n_events: int, numeric_type: str, nested: bool = False) -> ak.Array:
+    """n_events * var * numeric_type with an empty list in every event; with nested, var * var * numeric_type."""
+    lists = np.empty(0, dtype=numeric_type)
+    if nested:
+        lists = ak.unflatten(lists, np.empty(0, dtype=np.int64))
+    return ak.unflatten(lists, np.zeros(n_events, dtype=np.int64))
+
+
+def _absent_record(collection: CollectionSpec, n_events: int) -> ak.Array:
+    """var * record with no object in any event: every canonical field of the collection, with its type; no `raw`."""
+    return ak.zip({field.name: empty_lists(n_events, field.type) for field in collection.fields}, depth_limit=2)
+
+
 def _check_member_lengths(columns: _RecordColumns, arrays: dict[str, ak.Array]) -> None:
     """Raise ValueError naming any member without exactly one entry per object of its collection.
 
@@ -146,8 +172,12 @@ def iterate_tree(
     for the same entries, as read from the file (no scaling). A split branch such as an ElementLink cannot be read
     whole: request its `.m_persKey` and `.m_persIndex` sub-branches.
 
-    Raises ValueError naming the branch when event_number, an extra branch or a field's branch is missing, or when a
-    member's per-event length disagrees with the rest of its collection.
+    A collection the file does not store at all (see absent_collections) has an empty list in every event, with its
+    canonical fields and no `raw`.
+
+    Raises ValueError naming the branch when event_number, an extra branch or a field's branch of the event record or
+    of a collection with at least one member in the file is missing, or when a member's per-event length disagrees with
+    the rest of its collection.
     """
     with uproot.open(path) as file:
         tree = file[schema.tree]
@@ -157,10 +187,15 @@ def iterate_tree(
             raise ValueError(f"{path}: branches {missing} not found in tree {schema.tree!r}")
 
         event_columns = _find_columns(schema.event, schema, branches, members)
-        collection_columns = [_find_columns(collection, schema, branches, members) for collection in schema.collections]
+        absent = set(absent_collections(list(branches), schema, members))
+        collection_columns = {
+            collection.name: _find_columns(collection, schema, branches, members)
+            for collection in schema.collections
+            if collection.name not in absent
+        }
 
         needed = [schema.event_number, *extra_branches, *event_columns.branches]
-        for columns in collection_columns:
+        for columns in collection_columns.values():
             needed += columns.branches
 
         first_entry = 0
@@ -171,9 +206,13 @@ def iterate_tree(
                 "entry": np.arange(first_entry, first_entry + num_events, dtype=np.int64),
                 "event": _build_record(event_columns, arrays, depth_limit=1),
             }
-            for columns in collection_columns:
-                _check_member_lengths(columns, arrays)
-                fields[columns.name] = _build_record(columns, arrays, depth_limit=2)
+            for collection in schema.collections:
+                if collection.name in absent:
+                    fields[collection.name] = _absent_record(collection, num_events)
+                else:
+                    columns = collection_columns[collection.name]
+                    _check_member_lengths(columns, arrays)
+                    fields[collection.name] = _build_record(columns, arrays, depth_limit=2)
             yield ak.zip(fields, depth_limit=1), {name: arrays[name] for name in extra_branches}
             first_entry += num_events
 
