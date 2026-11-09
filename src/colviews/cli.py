@@ -368,7 +368,7 @@ def _run_export_jets(args: argparse.Namespace) -> int:
     return _finish_stage("export_jets", len(seeds), failed)
 
 
-def _build_seed_truth(config: SampleConfig, sample_directory: Path, hepmc_file: Path) -> None:
+def _build_seed_truth(config: SampleConfig, sample_directory: Path, seed: int, hepmc_file: Path) -> None:
     """Write truth/seed<N>.parquet from one converted HepMC file, unless it already exists.
 
     One row per event in the input's order. The file's input_file provenance names the converted HepMC file, relative
@@ -378,7 +378,6 @@ def _build_seed_truth(config: SampleConfig, sample_directory: Path, hepmc_file: 
     if output.exists():
         _log(f"skipped {output}: already exists")
         return
-    seed = int(hepmc_file.stem.removeprefix("seed"))
     generation = _generation_of_converted_files([hepmc_file])
     metadata = provenance_metadata(config, seed, generation, hepmc_file.relative_to(sample_directory).as_posix())
     events = ak.from_parquet(hepmc_file, columns=["seed", "event_number", "particle"])
@@ -402,7 +401,7 @@ def _run_build_truth(args: argparse.Namespace) -> int:
         sample_directory,
         "build_truth",
         file_of_seed,
-        lambda seed: _build_seed_truth(config, sample_directory, file_of_seed[seed]),
+        lambda seed: _build_seed_truth(config, sample_directory, seed, file_of_seed[seed]),
     )
     return _finish_stage("build_truth", len(file_of_seed), failed)
 

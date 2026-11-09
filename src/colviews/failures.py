@@ -44,14 +44,13 @@ def attempt_seed(sample_directory: Path, stage: str, seed: int, work: Callable[[
     MissingFeatureError is a mistake in the export config, which only data can show, so it stops the run. The record is
     written after the `try`, so that an output disk which is full stops the run rather than listing every seed.
     """
-    failure: Exception | None = None
     try:
         work(seed)
     except MissingFeatureError:
         raise
     except Exception as error:
         failure = error
-    if failure is None:
+    else:
         record_path(sample_directory, stage, seed).unlink(missing_ok=True)
         return None
     return _write_record(sample_directory, stage, seed, failure)

@@ -19,7 +19,7 @@ from colviews.cli import main
 from colviews.failures import EXIT_SEEDS_FAILED, STAGES, attempt_seed, failed_seeds, record_path
 from colviews.samples import load_sample
 from colviews.validate import summarise_sample, validate_sample
-from colviews.writers.h5 import JetExportConfig, MissingFeatureError, load_jet_export_config
+from colviews.writers.h5 import JetExportConfig, MemberListExport, MissingFeatureError, load_jet_export_config
 
 SAMPLE_NAME = "prod100k_v1_ttbar_13TeV"
 GOOD_SEED = 1001341  # the staged test seed
@@ -183,6 +183,23 @@ def test_a_rerun_after_the_input_is_repaired_removes_the_record(two_seed_output,
         assert (run.out / SAMPLE_NAME / template.format(seed=BAD_SEED)).exists()
 
 
+@pytest.mark.parametrize("stage", [stage for stage in STAGES if stage != "build_events"])  # that one always rewrites
+def test_a_rerun_without_repair_finds_the_good_seed_complete_and_keeps_the_record(
+    two_seed_output, testdata, tmp_path, capsys, stage
+):
+    run = _left_out_run(stage, two_seed_output, testdata, tmp_path)
+    assert main([*run.command, "--out", str(run.out)]) == EXIT_SEEDS_FAILED
+    capsys.readouterr()
+
+    assert main([*run.command, "--out", str(run.out)]) == EXIT_SEEDS_FAILED
+
+    logged = capsys.readouterr().err
+    assert _first_line(_record(run.out, stage)) == run.expected_first_line
+    complete = run.out / SAMPLE_NAME / STAGE_OUTPUTS[stage][0].format(seed=GOOD_SEED)
+    assert f"skipped {complete}: already exists" in logged
+    assert logged.splitlines()[-1] == f"{stage}: seeds failed: 1 of 2 attempted ({BAD_SEED})"
+
+
 @pytest.mark.parametrize("stage", STAGES)
 def test_a_rerun_of_a_seed_whose_outputs_exist_removes_the_record(two_seed_output, tmp_path, stage):
     out = tmp_path / "out"
@@ -235,13 +252,28 @@ def _copy_without_export(exported_output: Path, out: Path) -> Path:
     return out
 
 
-def test_a_feature_absent_from_the_rows_stops_export_jets_with_no_record(exported_output, tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("change_truth_side", "message"),
+    [
+        pytest.param(lambda truth: replace(truth, jet=(*truth.jet, "no_such_field")), "no_such_field", id="feature"),
+        pytest.param(
+            lambda truth: replace(truth, lists={**truth.lists, "no_such_list": MemberListExport(1, ("log_pt",))}),
+            "truth: no field 'no_such_list'",
+            id="member_list",
+        ),
+        # The config names an event record only by listing its features, and truth rows have no event record.
+        pytest.param(lambda truth: replace(truth, event=("rho",)), "truth: no field 'event'", id="event_block"),
+    ],
+)
+def test_a_name_absent_from_the_rows_stops_export_jets_with_no_record(
+    exported_output, tmp_path, monkeypatch, change_truth_side, message
+):
     out = _copy_without_export(exported_output, tmp_path / "out")
     config = load_jet_export_config()
-    truth = replace(config.sides["truth"], jet=(*config.sides["truth"].jet, "no_such_feature"))
+    truth = change_truth_side(config.sides["truth"])
     monkeypatch.setattr(cli, "load_jet_export_config", lambda: JetExportConfig({**config.sides, "truth": truth}))
 
-    with pytest.raises(MissingFeatureError, match="no_such_feature"):
+    with pytest.raises(MissingFeatureError, match=message):
         main(["export", "jets", SAMPLE_NAME, "--out", str(out)])
 
     assert not (out / SAMPLE_NAME / "failed").exists()
@@ -482,6 +514,20 @@ def test_validate_summary_totals_the_counters_of_the_h5_files(exported_output, t
     logged = capsys.readouterr().err
     assert "cms_nano/track/d0: 1, truth/jet/pt: 7" in logged
     assert "cms_nano:pf_cluster: 1, cms_nano:track: 2" in logged
+
+
+@pytest.mark.parametrize("attribute", ["colviews.unexpected_missing", "colviews.absent_collections"])
+def test_an_h5_file_without_a_counter_attribute_is_a_problem_naming_it(exported_output, tmp_path, capsys, attribute):
+    out = tmp_path / "out"
+    shutil.copytree(exported_output / SAMPLE_NAME, out / SAMPLE_NAME)
+    path = out / SAMPLE_NAME / "export" / "jets" / f"seed{GOOD_SEED}.h5"
+    with h5py.File(path, "r+") as file:
+        del file.attrs[attribute]
+    capsys.readouterr()
+
+    assert main(["validate", SAMPLE_NAME, "--out", str(out), "--view", "jets"]) == 1
+
+    assert f"{path}: attribute {attribute!r} is missing" in capsys.readouterr().err
 
 
 def _strip_absent_key(path: Path) -> None:

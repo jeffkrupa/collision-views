@@ -24,7 +24,12 @@ import pyarrow.parquet as pq
 from colviews.failures import STAGES, failed_seeds
 from colviews.samples import SampleConfig
 from colviews.views.events import EventViewConfig, load_event_view_config
-from colviews.writers.h5 import load_jet_export_config, read_absent_collections, read_unexpected_missing
+from colviews.writers.h5 import (
+    UNEXPECTED_MISSING_ATTRIBUTE,
+    load_jet_export_config,
+    read_absent_collections,
+    read_unexpected_missing,
+)
 from colviews.writers.parquet import ABSENT_COLLECTIONS_KEY, read_file_metadata
 
 # The stages producing the outputs each view checks. For `jets`, a stage's failure also leaves the later stages'
@@ -42,6 +47,7 @@ _MANIFEST_PROVENANCE_KEYS = (
 )
 _PER_SEED_PROVENANCE_KEYS = (*_MANIFEST_PROVENANCE_KEYS, "colviews.seed", "colviews.input_file")
 _SOURCE_AND_VIEW_PROVENANCE_KEYS = (*_PER_SEED_PROVENANCE_KEYS, ABSENT_COLLECTIONS_KEY)
+_H5_ATTRIBUTES = (UNEXPECTED_MISSING_ATTRIBUTE, ABSENT_COLLECTIONS_KEY)  # always stored; the summary reads them
 
 _MAX_VERTEX_COORDINATE_MM = 300.0  # |x|, |y| and |z| of a reconstructed vertex: the beam spot's few cm, and then some
 _VERTEX_COORDINATES = ("x", "y", "z")
@@ -76,12 +82,12 @@ def _row_count_problems(path: Path, expected_rows: int | None = None) -> list[st
 
 
 def _h5_problems(path: Path) -> list[str]:
-    """A problem naming `path` unless it exists and opens as an h5 file."""
+    """A problem naming `path` unless it exists, opens as an h5 file and has each of _H5_ATTRIBUTES."""
     if not path.exists():
         return [f"{path}: file is missing"]
     try:
-        with h5py.File(path, "r"):
-            return []
+        with h5py.File(path, "r") as file:
+            return [f"{path}: attribute {key!r} is missing" for key in _H5_ATTRIBUTES if key not in file.attrs]
     except OSError as error:
         return [f"{path}: not a readable h5 file ({error})"]
 
@@ -248,18 +254,15 @@ def _seeds_with_paired_rows(manifest_path: Path) -> int:
 
 def summarise_sample(sample_directory: Path, view: str = "events") -> ValidationSummary:
     """The counts `colviews validate` always logs: seeds with paired rows, failed seeds per stage, and with view `jets`
-    the totals over the h5 files of colviews.unexpected_missing and colviews.absent_collections. An h5 file that does
-    not open is skipped here; validate_sample names it."""
+    the totals over the h5 files of colviews.unexpected_missing and colviews.absent_collections. An h5 file with a
+    problem (see _h5_problems) is skipped here; validate_sample names it."""
     unexpected_missing: Counter[str] = Counter()
     absent: Counter[str] = Counter()
     if view == "jets":
         for path in sorted((sample_directory / "export" / "jets").glob("seed*.h5")):
-            try:
-                file_missing, file_absent = read_unexpected_missing(path), read_absent_collections(path)
-            except (OSError, KeyError):
-                continue
-            unexpected_missing.update(file_missing)
-            absent.update(file_absent)
+            if not _h5_problems(path):
+                unexpected_missing.update(read_unexpected_missing(path))
+                absent.update(read_absent_collections(path))
     return ValidationSummary(
         n_seeds_with_paired_rows=_seeds_with_paired_rows(sample_directory / "manifest.parquet"),
         failed_seeds={stage: failed_seeds(sample_directory, stage) for stage in STAGES},

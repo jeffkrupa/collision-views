@@ -46,7 +46,7 @@ from colviews.writers.parquet import ABSENT_COLLECTIONS_KEY, atomic_output
 _KEY_FIELDS = ("seed", "event_number", "pair_id", "jet_index")
 _SORT_FIELD = "log_pt"  # every member list of the jet view has it
 _ROWS_PER_CHUNK = 256
-_UNEXPECTED_MISSING_ATTRIBUTE = "colviews.unexpected_missing"
+UNEXPECTED_MISSING_ATTRIBUTE = "colviews.unexpected_missing"
 
 
 class MissingFeatureError(ValueError):
@@ -299,7 +299,7 @@ def _write_member_list(
     rank in the sort. Returns the counts of colviews.unexpected_missing, over the members kept in the file.
     """
     where = f"{side}/{list_name}"
-    members = rows[list_name]
+    members = _column(rows, list_name, side)
     n_total = ak.to_numpy(ak.num(members)).astype(np.int32)
     row = np.repeat(np.arange(len(n_total), dtype=np.int64), n_total)
     # lexsort is stable, and numpy sorts NaN last, so -log_pt is decreasing pT with ties in source order.
@@ -346,7 +346,7 @@ def _write_side(group: h5py.Group, rows: ak.Array, config: SideExport, side: str
     unexpected_missing = _write_one_per_row(group.create_group("jet"), rows, config.jet, config.nullable, f"{side}/jet")
     if config.event:
         unexpected_missing |= _write_one_per_row(
-            group.create_group("event"), rows.event, config.event, config.nullable, f"{side}/event"
+            group.create_group("event"), _column(rows, "event", side), config.event, config.nullable, f"{side}/event"
         )
     for name, member_list in config.lists.items():
         unexpected_missing |= _write_member_list(group.create_group(name), rows, name, member_list, side)
@@ -372,14 +372,14 @@ def write_jet_export(
         file.attrs["n_paired"] = np.int64(n_paired)
         for side, side_config in config.sides.items():
             unexpected_missing |= _write_side(file.create_group(side), rows[side][order[side]], side_config, side)
-        file.attrs[_UNEXPECTED_MISSING_ATTRIBUTE] = json.dumps(unexpected_missing, sort_keys=True)
+        file.attrs[UNEXPECTED_MISSING_ATTRIBUTE] = json.dumps(unexpected_missing, sort_keys=True)
     return n_paired
 
 
 def read_unexpected_missing(path: Path) -> dict[str, int]:
     """The colviews.unexpected_missing counts of a file written by write_jet_export, in the module docstring's form."""
     with h5py.File(path, "r") as file:
-        return json.loads(file.attrs[_UNEXPECTED_MISSING_ATTRIBUTE])
+        return json.loads(file.attrs[UNEXPECTED_MISSING_ATTRIBUTE])
 
 
 def read_absent_collections(path: Path) -> list[str]:
