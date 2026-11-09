@@ -408,3 +408,6 @@ def test_a_side_missing_for_a_seed_says_which_command_to_run_and_writes_nothing(
     assert "run `colviews build jets` first" in message
     assert "cms_nano" in message
     assert not _output_path(out / SAMPLE_NAME).exists()
+    first_line = (out / SAMPLE_NAME / "failed" / "export_jets" / f"seed{SEED}.txt").read_text().splitlines()[0]
+    missing = _view_path(out / SAMPLE_NAME, "cms_nano")
+    assert first_line == f"FileNotFoundError: {missing}: no jet view; run `colviews build jets` first"

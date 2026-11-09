@@ -17,6 +17,7 @@ from colviews.cli import _absent_in_sources, _convert_seed, _export_seed_jets
 from colviews.samples import load_sample
 from colviews.schema import CollectionSpec, SourceSchema, load_schema
 from colviews.sources import READERS, atlas_physlite
+from colviews.writers.h5 import JetExportConfig
 from colviews.writers.parquet import ABSENT_COLLECTIONS_KEY, read_file_metadata, write_chunks
 
 SAMPLE_NAME = "prod100k_v1_ttbar_13TeV"
@@ -249,7 +250,7 @@ def test_convert_names_the_absent_collections_in_the_metadata_and_keeps_their_co
     config = replace(load_sample(SAMPLE_NAME), sources={"cms_nano": CMS_FILE})
     out = tmp_path / "out"
 
-    _convert_seed(config, SEED, seed_directory.parent, out, step_size=2)
+    _convert_seed(config, {"cms_nano": schema}, SEED, seed_directory.parent, out, step_size=2)
 
     output = out / SAMPLE_NAME / "cms_nano" / f"seed{SEED}.parquet"
     expected = sorted(collection.name for collection in schema.collections if collection.name != "jet")
@@ -301,6 +302,6 @@ def test_the_h5_export_records_the_union_of_its_jet_views(monkeypatch, tmp_path)
 
     monkeypatch.setattr("colviews.cli.write_jet_export", fake_write)
     config = load_sample(SAMPLE_NAME)
-    _export_seed_jets(config, None, tmp_path, 1, views, tmp_path / "export" / "seed1.h5")
+    _export_seed_jets(config, JetExportConfig(dict.fromkeys(views)), tmp_path, 1)
 
     assert captured[ABSENT_COLLECTIONS_KEY] == "atlas_physlite:muon,cms_nano:track"

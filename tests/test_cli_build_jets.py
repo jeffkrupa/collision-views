@@ -110,7 +110,15 @@ def test_without_a_manifest_says_to_run_pair(tmp_path, capsys):
 
 
 def test_without_truth_files_says_to_run_build_truth(good_directory, tmp_path, capsys):
+    """A seed with no truth file is that seed's failure; alone, it is every seed attempted, so the status is 1."""
     out = _copy_without_views(good_directory, tmp_path / "out")
     shutil.rmtree(out / SAMPLE_NAME / "truth")
-    assert main(["build", "jets", SAMPLE_NAME, "--out", str(out)]) != 0
-    assert "colviews build truth" in capsys.readouterr().err
+    capsys.readouterr()
+    assert main(["build", "jets", SAMPLE_NAME, "--out", str(out)]) == 1
+    first_line = (out / SAMPLE_NAME / "failed" / "build_jets" / f"seed{SEED}.txt").read_text().splitlines()[0]
+    truth_file = out / SAMPLE_NAME / "truth" / f"seed{SEED}.parquet"
+    expected = f"FileNotFoundError: {truth_file}: no truth jets; run `colviews build truth` first"
+    assert first_line == expected
+    assert expected in capsys.readouterr().err
+    for side in SIDES:
+        assert not _side_path(out / SAMPLE_NAME, side).exists()

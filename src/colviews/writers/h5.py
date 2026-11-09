@@ -17,8 +17,9 @@ as 0, with False in its companion bool `<feature>_valid` of the same shape. In a
 significances included, it is also written as 0, with no companion, and counted: the root attribute
 colviews.unexpected_missing is a JSON object, with sorted keys, from `<side>/<list or jet or event>/<feature>` (the
 feature as named in the file) to the number of such entries in the file, and `{}` when there are none. Mistakes in the
-configuration or in the structure of the input still raise: a feature that does not exist in the rows, a `nullable`
-entry that names no exported feature, a key on two rows of a side.
+configuration or in the structure of the input still raise: a feature that does not exist in the rows (as
+MissingFeatureError), a key on two rows of a side; and load_jet_export_config raises for a `nullable` entry that names
+no exported feature.
 
 Row order is the pairing. On every side the first n_paired rows are the complete triplets, a truth jet with a partner on
 every reconstruction side, and row i < n_paired of every side is the same triplet, ordered by (event_number, pair_id).
@@ -40,12 +41,17 @@ import h5py
 import numpy as np
 import yaml
 
-from colviews.writers.parquet import atomic_output
+from colviews.writers.parquet import ABSENT_COLLECTIONS_KEY, atomic_output
 
 _KEY_FIELDS = ("seed", "event_number", "pair_id", "jet_index")
 _SORT_FIELD = "log_pt"  # every member list of the jet view has it
 _ROWS_PER_CHUNK = 256
-_UNEXPECTED_MISSING_ATTRIBUTE = "colviews.unexpected_missing"
+UNEXPECTED_MISSING_ATTRIBUTE = "colviews.unexpected_missing"
+
+
+class MissingFeatureError(ValueError):
+    """A feature of views/jets_export.yaml is not in the rows. A mistake in the configuration, which only data can show,
+    so it stops the run rather than leaving a seed out (docs/DECISIONS.md, D28)."""
 
 
 @dataclass(frozen=True)
@@ -119,10 +125,11 @@ def _parse_member_list(block: Mapping[str, Any]) -> MemberListExport:
 
 
 def load_jet_export_config() -> JetExportConfig:
-    """Load the packaged views/jets_export.yaml. Raises ValueError if a key is missing."""
+    """Load the packaged views/jets_export.yaml. Raises ValueError if a key is missing or, naming side, list and name,
+    if a `nullable` entry is not exported by its list or side."""
     document = yaml.safe_load((resources.files("colviews") / "views/jets_export.yaml").read_text(encoding="utf-8"))
     try:
-        return JetExportConfig(
+        config = JetExportConfig(
             {
                 side: SideExport(
                     jet=tuple(block["jet"]),
@@ -135,6 +142,8 @@ def load_jet_export_config() -> JetExportConfig:
         )
     except (KeyError, TypeError) as error:
         raise ValueError(f"views/jets_export.yaml: missing {error}") from error
+    _check_nullable_names(config)
+    return config
 
 
 def _check_nullable_names(config: JetExportConfig) -> None:
@@ -185,11 +194,12 @@ def _row_order(rows: Mapping[str, ak.Array]) -> tuple[dict[str, np.ndarray], int
 
 
 def _column(records: ak.Array, name: str, where: str) -> ak.Array:
-    """The field `name` of `records`, following dots into nested records. Raises ValueError naming `where`, `name`."""
+    """The field `name` of `records`, following dots into nested records. Raises MissingFeatureError naming `where` and
+    `name`."""
     column = records
     for part in name.split("."):
         if part not in ak.fields(column):
-            raise ValueError(f"{where}: no field {name!r}")
+            raise MissingFeatureError(f"{where}: no field {name!r}")
         column = column[part]
     return column
 
@@ -289,7 +299,7 @@ def _write_member_list(
     rank in the sort. Returns the counts of colviews.unexpected_missing, over the members kept in the file.
     """
     where = f"{side}/{list_name}"
-    members = rows[list_name]
+    members = _column(rows, list_name, side)
     n_total = ak.to_numpy(ak.num(members)).astype(np.int32)
     row = np.repeat(np.arange(len(n_total), dtype=np.int64), n_total)
     # lexsort is stable, and numpy sorts NaN last, so -log_pt is decreasing pT with ties in source order.
@@ -336,7 +346,7 @@ def _write_side(group: h5py.Group, rows: ak.Array, config: SideExport, side: str
     unexpected_missing = _write_one_per_row(group.create_group("jet"), rows, config.jet, config.nullable, f"{side}/jet")
     if config.event:
         unexpected_missing |= _write_one_per_row(
-            group.create_group("event"), rows.event, config.event, config.nullable, f"{side}/event"
+            group.create_group("event"), _column(rows, "event", side), config.event, config.nullable, f"{side}/event"
         )
     for name, member_list in config.lists.items():
         unexpected_missing |= _write_member_list(group.create_group(name), rows, name, member_list, side)
@@ -350,10 +360,9 @@ def write_jet_export(
 
     rows: side -> the jet rows of views.jets.build_jet_view; units are theirs (GeV, mm, rad; `raw` keeps native units).
     metadata: the provenance keys of docs/DESIGN.md. A NaN or null is written as the module docstring says. Raises
-    ValueError, leaving `path` untouched, if a key appears on two rows of a side or, naming side, list and feature, if a
-    declared field is absent or a `nullable` entry is not exported.
+    ValueError, leaving `path` untouched, if a key appears on two rows of a side, and MissingFeatureError, naming side,
+    list and feature, if a declared field is absent.
     """
-    _check_nullable_names(config)
     order, n_paired = _row_order({side: rows[side] for side in config.sides})
     unexpected_missing: dict[str, int] = {}
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -363,11 +372,17 @@ def write_jet_export(
         file.attrs["n_paired"] = np.int64(n_paired)
         for side, side_config in config.sides.items():
             unexpected_missing |= _write_side(file.create_group(side), rows[side][order[side]], side_config, side)
-        file.attrs[_UNEXPECTED_MISSING_ATTRIBUTE] = json.dumps(unexpected_missing, sort_keys=True)
+        file.attrs[UNEXPECTED_MISSING_ATTRIBUTE] = json.dumps(unexpected_missing, sort_keys=True)
     return n_paired
 
 
 def read_unexpected_missing(path: Path) -> dict[str, int]:
     """The colviews.unexpected_missing counts of a file written by write_jet_export, in the module docstring's form."""
     with h5py.File(path, "r") as file:
-        return json.loads(file.attrs[_UNEXPECTED_MISSING_ATTRIBUTE])
+        return json.loads(file.attrs[UNEXPECTED_MISSING_ATTRIBUTE])
+
+
+def read_absent_collections(path: Path) -> list[str]:
+    """The colviews.absent_collections of a file written by write_jet_export: <source>:<collection> names, sorted."""
+    with h5py.File(path, "r") as file:
+        return [name for name in file.attrs[ABSENT_COLLECTIONS_KEY].split(",") if name]
