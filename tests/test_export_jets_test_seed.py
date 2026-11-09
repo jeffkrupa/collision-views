@@ -14,6 +14,7 @@ import uproot
 from colviews import __version__
 from colviews.cli import main
 from colviews.writers.h5 import MemberListExport, Shifted, load_jet_export_config
+from colviews.writers.parquet import read_file_metadata, write_chunks
 
 SAMPLE_NAME = "prod100k_v1_ttbar_13TeV"
 SEED = 1001341
@@ -26,12 +27,12 @@ N_TRUTH_JETS_WITH_BOTH_PARTNERS = 559  # D20
 TRACK_BRANCH = "InDetTrackParticlesAux./InDetTrackParticlesAux.{}"
 
 
-def _output_path(sample_directory: Path) -> Path:
-    return sample_directory / "export" / "jets" / f"seed{SEED}.h5"
+def _output_path(sample_directory: Path, seed: int = SEED) -> Path:
+    return sample_directory / "export" / "jets" / f"seed{seed}.h5"
 
 
-def _view_path(sample_directory: Path, side: str) -> Path:
-    return sample_directory / "views" / "jets" / side / f"seed{SEED}.parquet"
+def _view_path(sample_directory: Path, side: str, seed: int = SEED) -> Path:
+    return sample_directory / "views" / "jets" / side / f"seed{seed}.parquet"
 
 
 @pytest.fixture(scope="module")
@@ -189,8 +190,16 @@ def test_no_jet_is_truncated_on_the_test_seed(file):
         assert group["n_total"][()].max() <= group["mask"].shape[1], f"{side}/{list_name}"
 
 
+def test_truth_particles_are_padded_to_120(file):
+    """A decision (D27), not the rule of the largest count on the test seed."""
+    assert CONFIG.sides["truth"].lists["particle"].max_members == 120
+    assert file["truth/particle/log_pt"].shape[1] == 120
+
+
 def test_max_members_are_the_stated_rule_of_the_largest_count_on_the_test_seed(rows):
     for side, list_name in ALL_LISTS:
+        if (side, list_name) == ("truth", "particle"):
+            continue
         largest = int(ak.max(ak.num(rows[side][list_name])))
         no_truncation = math.ceil(largest / 10) * 10
         expected = math.ceil(no_truncation * 3 / 20) * 10
@@ -289,6 +298,14 @@ def test_atlas_charged_constituent_tracks_have_z0_significance_of_order_one(file
     assert np.median(np.abs(group["z0_significance"][()][constituent])) < 1
 
 
+@pytest.mark.parametrize("list_name", ["flow_element_neutral", "topo_cluster"])
+@pytest.mark.parametrize("feature", ["log_pt", "log_energy"])
+def test_atlas_members_that_can_have_negative_energy_have_valid_flags(file, list_name, feature):
+    group = file["atlas_physlite"][list_name]
+    assert group[f"{feature}_valid"].dtype == bool
+    assert group[f"{feature}_valid"].shape == group[feature].shape
+
+
 def test_cms_pf_candidate_track_detail_features_are_valid_together(file):
     """The no-track-details objects are the same for every declared nullable feature (D14)."""
     group = file["cms_nano/pf_candidate"]
@@ -312,6 +329,7 @@ def test_records_provenance(file):
         "colviews.version": __version__,
         "colviews.input_file": expected_inputs,
         "colviews.absent_collections": "",
+        "colviews.unexpected_missing": "{}",
         "n_paired": file.attrs["n_paired"],
     }
     assert file.attrs["n_paired"].dtype == np.int64
@@ -322,6 +340,44 @@ def test_two_runs_are_byte_identical(sample_directory, tmp_path):
     time.sleep(1.1)  # so that a timestamp in the file would differ
     assert main(["export", "jets", SAMPLE_NAME, "--out", str(out)]) == 0
     assert _output_path(out / SAMPLE_NAME).read_bytes() == _output_path(sample_directory).read_bytes()
+
+
+def test_a_seed_with_nothing_unexpected_missing_logs_no_such_line(sample_directory, tmp_path, capsys):
+    out = _copy_of_views(sample_directory, tmp_path / "out")
+    capsys.readouterr()
+    assert main(["export", "jets", SAMPLE_NAME, "--out", str(out)]) == 0
+    assert "written as 0" not in capsys.readouterr().err
+
+
+def test_unexpected_missing_is_logged_naming_the_file_and_feature_after_every_wrote_line(
+    sample_directory, tmp_path, capsys
+):
+    """Two seeds, the first exported with a NaN put into one jet of its view and the second clean: the command goes on,
+    the first file counts it, and the log says so after the second seed's `wrote` line."""
+    out = _copy_of_views(sample_directory, tmp_path / "out")
+    sample = out / SAMPLE_NAME
+    for side in SIDES:
+        shutil.copy(_view_path(sample, side), _view_path(sample, side, SEED + 1))
+    view = _view_path(sample, "atlas_physlite")
+    rows = ak.from_parquet(view)
+    pt = ak.to_numpy(rows.pt).copy()
+    pt[0] = np.nan
+    write_chunks([ak.with_field(rows, pt, "pt")], view, read_file_metadata(view))
+
+    capsys.readouterr()
+    assert main(["export", "jets", SAMPLE_NAME, "--out", str(out)]) == 0
+    logged = capsys.readouterr().err.splitlines()
+    assert len(logged) == 3
+    output = _output_path(sample)
+    assert logged[0].startswith(f"wrote {output}:")
+    assert logged[1].startswith(f"wrote {_output_path(sample, SEED + 1)}:")
+    assert logged[2].startswith(f"{output}:")
+    assert "atlas_physlite/jet/pt: 1" in logged[2]
+    with h5py.File(_output_path(sample, SEED + 1)) as handle:
+        assert handle.attrs["colviews.unexpected_missing"] == "{}"
+    with h5py.File(output) as handle:
+        assert handle.attrs["colviews.unexpected_missing"] == '{"atlas_physlite/jet/pt": 1}'
+        assert np.count_nonzero(handle["atlas_physlite/jet/pt"][()] == 0) == 1
 
 
 def test_rerun_skips_an_existing_output(sample_directory, tmp_path, capsys):

@@ -24,7 +24,7 @@ from colviews.truth import build_truth_jets
 from colviews.validate import validate_sample
 from colviews.views.events import EventViewConfig, build_event_view, load_event_view_config
 from colviews.views.jets import JetViewConfig, build_jet_view, load_jet_view_config
-from colviews.writers.h5 import JetExportConfig, load_jet_export_config, write_jet_export
+from colviews.writers.h5 import JetExportConfig, load_jet_export_config, read_unexpected_missing, write_jet_export
 from colviews.writers.parquet import ABSENT_COLLECTIONS_KEY, provenance_metadata, read_file_metadata, write_chunks
 
 _MAX_KEYS_SHOWN = 20  # problem keys printed per list; pairing_report.json has them all
@@ -262,6 +262,14 @@ def _export_seed_jets(
     _log(f"wrote {output}: {n_paired} paired jets")
 
 
+def _log_unexpected_missing(output: Path) -> None:
+    """One line naming `output` and its features with values missing that no `_valid` flag marks, if it has any."""
+    counts = read_unexpected_missing(output)
+    if counts:
+        features = ", ".join(f"{feature}: {count}" for feature, count in counts.items())
+        _log(f"{output}: values missing where none were expected, written as 0: {features}")
+
+
 def _run_export_jets(args: argparse.Namespace) -> int:
     config = load_sample(args.sample)
     export_config = load_jet_export_config()
@@ -292,6 +300,8 @@ def _run_export_jets(args: argparse.Namespace) -> int:
         to_export.append((seed, views, output))
     for seed, views, output in to_export:
         _export_seed_jets(config, export_config, sample_directory, seed, views, output)
+    for _, _, output in to_export:  # after every `wrote` line, so that they are visible at the end of the run
+        _log_unexpected_missing(output)
     return 0
 
 
