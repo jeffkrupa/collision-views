@@ -104,6 +104,7 @@ ignore:
 ```
 
 `unit` is required on every field: `energy`, `length`, `inverse_energy`, or `none` for dimensionless and angular fields (D12).
+`type` is optional and defaults to `float32`. A field of any other numeric type declares it, because a file without the collection cannot show it (T14).
 
 ATLAS adds the link kinds `element_link`, `element_link_list`, `element_link_first`, and `shallow_copies` under a collection (D5):
 
@@ -137,4 +138,7 @@ A source file also carries `colviews.absent_collections`: the canonical collecti
 sorted and comma-joined, empty when there are none. An event-view file, a jet-view file and an h5 export carry the union
 over the sources of their seed, as `<source>:<collection>`. An empty list with its collection named in this key means
 "not stored in this file".
+`raw` is omitted for an absent collection, so two seeds differ in schema when one stores the collection and the other does not.
+Reading such seeds together needs a permissive concatenation: `pa.concat_tables` with `promote_options="permissive"`, a pyarrow dataset, or
+`ak.concatenate` work; `pa.concat_tables` with its default and `ak.from_parquet` on a list of files do not. The canonical fields always agree.
 Outputs contain no timestamps, so reruns are byte-identical.
