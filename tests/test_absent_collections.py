@@ -226,6 +226,17 @@ def test_cms_absent_owner_has_an_empty_link_column_of_the_right_depth(nano_with_
     assert _element_type(events.gen_jet.constituent_index) == "var * var * int32"
 
 
+def test_a_cms_absent_owner_with_its_target_stored_does_not_need_the_link_table(tmp_path):
+    """Jet is absent but PFCands is stored, so only the owner being absent excuses the missing table JetPFCands."""
+    path = tmp_path / "nano.root"
+    _write_nano(path, load_schema("cms_nano"), jets=False, table=False, candidates=True)
+
+    events = _read_all("cms_nano", str(path))
+
+    assert ak.to_list(events.jet.constituent_index) == [[], [], []]
+    assert _element_type(events.jet.constituent_index) == "var * var * int32"
+
+
 # ---- provenance
 
 
