@@ -133,4 +133,8 @@ Every Parquet file carries in its key-value metadata: `colviews.production` (e.g
 `colviews.generation_commit` and `colviews.generation_uncommitted` (from the seed's `PROVENANCE` file), `colviews.sample`,
 `colviews.version`. Per-seed files also carry `colviews.seed` and `colviews.input_file`. The manifest spans seeds, so its
 commit is the sorted unique list, comma-joined, and its `uncommitted` names the affected seeds.
+A source file also carries `colviews.absent_collections`: the canonical collections its input does not store at all,
+sorted and comma-joined, empty when there are none. A jet-view file and an h5 export carry the union over the sources of
+their seed, as `<source>:<collection>`. An empty list with its collection named in this key means "not stored in this
+file".
 Outputs contain no timestamps, so reruns are byte-identical.

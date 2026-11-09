@@ -6,6 +6,7 @@ from importlib import resources
 import awkward as ak
 import pytest
 
+from colviews.sources.uproot_common import empty_lists
 from colviews.views.jets import FlagLink, JetViewConfig, RecoSideConfig, build_jet_view, load_jet_view_config
 
 SEED = 7
@@ -302,6 +303,18 @@ def test_cone_only_list_marks_every_member_by_delta_r():
     assert members.eta.tolist() == pytest.approx([0.1])
     assert members.associated_by_link.tolist() == [False]
     assert "is_constituent" not in ak.fields(members)
+
+
+def test_a_collection_absent_from_the_file_gives_every_jet_an_empty_list():
+    sources = {"gen": _gen_events([[]]), "reco": _reco_events([{"jet": [_jet()]}])}
+    absent = ak.zip({name: empty_lists(1, "float32") for name in ("energy", "eta", "phi")}, depth_limit=2)
+    sources["reco"] = ak.with_field(sources["reco"], absent, "hit")
+
+    rows = build_jet_view(sources, _truth_jets([[]]), CONFIG)["reco"]
+
+    assert ak.to_list(rows.hit) == [[]]
+    assert set(ak.fields(rows.hit)) == {"energy", "eta", "phi", "delta_eta", "delta_phi", "log_pt", "log_energy",
+                                        "associated_by_link"}  # fmt: skip
 
 
 def test_a_jet_with_no_members_at_an_event_boundary():

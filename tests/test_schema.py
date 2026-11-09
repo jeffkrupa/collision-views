@@ -220,6 +220,16 @@ def test_event_record_may_name_a_container():
     assert parse_schema(text, ORIGIN).event.container == "EventInfo"
 
 
+def test_a_field_without_a_type_is_float32():
+    jet = _collection(parse_schema(VALID_SCHEMA, ORIGIN), "jet")
+    assert jet.fields[0].type == "float32"
+
+
+def test_a_field_may_declare_its_type():
+    text = _edited("energy: {branch: e, unit: energy}", "energy: {branch: e, unit: energy, type: uint8}")
+    assert _collection(parse_schema(text, ORIGIN), "jet").fields[0].type == "uint8"
+
+
 def test_a_shallow_copy_may_repeat_a_branch_of_its_parent_collection():
     """CHSG copies carry the same variable names as the Global container, so a repeat is compared per block only."""
     text = _edited(MATCHED_TO_PV_FIELD, f"{MATCHED_TO_PV_FIELD}\n          eta: {{branch: eta, unit: none}}")
@@ -231,6 +241,11 @@ def test_a_shallow_copy_may_repeat_a_branch_of_its_parent_collection():
 @pytest.mark.parametrize(
     "old, new, message",
     [
+        (
+            "pt: {branch: pt, unit: energy}",
+            "pt: {branch: pt, unit: energy, type: complex64}",
+            "collections.track.fields.pt.type: unknown type 'complex64'",
+        ),
         # An unknown key, at every level of the schema.
         ("tree: CollectionTree", "tree: CollectionTree\ntreee: x", "schema: unknown key 'treee'"),
         ("units: {energy: MeV,", "units: {time: ns, energy: MeV,", "units: unknown key 'time'"),

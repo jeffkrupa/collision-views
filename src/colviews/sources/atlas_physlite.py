@@ -6,7 +6,7 @@ the PFlow weight, the track kinematics, the event-level vertices, pile-up densit
 as index columns.
 """
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 
 import awkward as ak
 import numpy as np
@@ -15,7 +15,7 @@ import uproot
 from colviews.links import first_link, resolve_element_links
 from colviews.schema import CollectionSpec, LinkSpec, ShallowCopySpec, SourceSchema
 from colviews.sources.atlas_eventformat import read_key_map
-from colviews.sources.uproot_common import iterate_tree, to_canonical
+from colviews.sources.uproot_common import absent_collections, empty_lists, iterate_tree, to_canonical
 
 _EVENT_SHAPE = "Kt4EMPFlowEventShape"
 _RHO_BRANCH = f"{_EVENT_SHAPE}AuxDyn.Density"
@@ -88,12 +88,15 @@ def _split_link_branches(branch: str) -> tuple[str, str]:
 def _link_branches(
     all_branches: Sequence[str], schema: SourceSchema
 ) -> Iterator[tuple[CollectionSpec, LinkSpec, str]]:
-    """Each link of the schema as (owning collection, link, full branch name of its member in the tree).
+    """Each link of the schema as (owning collection, link, full branch name of its member in the tree), except the
+    links of a collection the tree does not store, which have no member to read.
 
-    Raises ValueError naming the link if the tree does not store its member.
+    Raises ValueError naming the link if the collection is in the tree but its member for the link is not.
     """
     for collection in schema.collections:
         members = member_branches(all_branches, collection.container)
+        if not members:
+            continue
         for link in collection.links:
             if link.branch not in members:
                 raise ValueError(f"{collection.name}.{link.name}: branch {link.branch!r} not found in the tree")
@@ -248,6 +251,42 @@ def _link_columns(
     return columns
 
 
+def _absent_shallow_copy_columns(collection: CollectionSpec, n_events: int) -> dict[str, ak.Array]:
+    """The <prefix>_<field> columns of a collection the file does not store: an empty list in every event."""
+    return {
+        f"{shallow_copy.prefix}_{field.name}": empty_lists(n_events, field.type)
+        for shallow_copy in collection.shallow_copies
+        for field in shallow_copy.fields
+    }
+
+
+def _absent_link_columns(link: LinkSpec, n_events: int) -> dict[str, ak.Array]:
+    """The columns of _link_columns for a link of a collection the file does not store: an empty list per event."""
+    per_object = link.kind == "element_link_list"
+    columns = {f"{link.name}_index": empty_lists(n_events, "int32", per_object)}
+    if len(link.targets) > 1:
+        columns[f"{link.name}_target"] = empty_lists(n_events, "int8", per_object)
+    return columns
+
+
+def _key_map_of_present_targets(
+    key_map: Mapping[int, str], schema: SourceSchema, absent: Collection[str]
+) -> dict[int, str]:
+    """key_map without the raw containers of link targets whose collection the file does not store.
+
+    The key map still names such a container, so a link into one would otherwise resolve to a position in nothing.
+    Without its key the link stays unresolved (-1), keeping the target codes of the links that resolve.
+    """
+    absent_containers = {
+        container
+        for collection in schema.collections
+        for link in collection.links
+        for container, target in link.targets.items()
+        if target in absent
+    }
+    return {key: name for key, name in key_map.items() if name not in absent_containers}
+
+
 def _with_columns(record: ak.Array, new: Mapping[str, ak.Array], depth_limit: int) -> ak.Array:
     """The record with columns added or replaced. depth_limit: 1 for the event record, 2 for a collection."""
     return ak.zip({**{name: record[name] for name in ak.fields(record)}, **new}, depth_limit=depth_limit)
@@ -278,13 +317,24 @@ def read_events(path: str, schema: SourceSchema, step_size: int) -> Iterator[ak.
     Beyond the schema's fields, flow_element_charged has chsg_* and pflow_weight (CHSG pT / Global pT),
     flow_element_neutral has chsg_* and cssk_*, track has pt, eta and charge, and event has the columns of
     _event_columns. Each ElementLink of the schema becomes the columns of _link_columns. A canonical float with no value
-    is NaN, in place of the file's code (see _codes_to_nan and _met_term; docs/DECISIONS.md, D14). Raises ValueError if
-    a shallow copy, MET term or member is malformed, or a link's branch is missing (see the functions above).
+    is NaN, in place of the file's code (see _codes_to_nan and _met_term; docs/DECISIONS.md, D14).
+
+    A collection the file does not store has no object in any event (PHYSLITE writes no members for a container that is
+    empty in all its events) and keeps its columns; a link into one stays unresolved (-1). Raises ValueError if a
+    shallow copy, MET term or member is malformed, or a link's branch is missing from a stored collection (see the
+    functions above).
     """
     with uproot.open(path) as file:
         stored = file[schema.tree].keys()
-    key_map = read_key_map(path)
+    absent = set(absent_collections(stored, schema, member_branches))
+    key_map = _key_map_of_present_targets(read_key_map(path), schema, absent)
     links = list(_link_branches(stored, schema))
+    links_of_absent = [
+        (collection, link)
+        for collection in schema.collections
+        if collection.name in absent
+        for link in collection.links
+    ]
     link_branches = []
     for _, _, branch in links:
         halves = _split_link_branches(branch)
@@ -297,7 +347,11 @@ def read_events(path: str, schema: SourceSchema, step_size: int) -> Iterator[ak.
         columns = {name: events[name] for name in ak.fields(events)}
         for collection in schema.collections:
             if collection.shallow_copies:
-                copies = _shallow_copy_columns(columns[collection.name], collection, extra, schema)
+                copies = (
+                    _absent_shallow_copy_columns(collection, len(events))
+                    if collection.name in absent
+                    else _shallow_copy_columns(columns[collection.name], collection, extra, schema)
+                )
                 columns[collection.name] = _with_columns(columns[collection.name], copies, depth_limit=2)
 
         columns |= _codes_to_nan(columns)
@@ -310,4 +364,7 @@ def read_events(path: str, schema: SourceSchema, step_size: int) -> Iterator[ak.
             columns[collection.name] = _with_columns(
                 columns[collection.name], _link_columns(link, branch, extra, key_map), depth_limit=2
             )
+        for collection, link in links_of_absent:
+            empty_link = _absent_link_columns(link, len(events))
+            columns[collection.name] = _with_columns(columns[collection.name], empty_link, depth_limit=2)
         yield ak.zip(columns, depth_limit=1)

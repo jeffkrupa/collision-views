@@ -18,14 +18,14 @@ import uproot
 from colviews.pairing import EventKey, build_manifest, write_manifest
 from colviews.samples import GenerationProvenance, SampleConfig, find_seeds, load_sample, read_generation_provenance
 from colviews.schema import load_schema
-from colviews.sources import READERS
+from colviews.sources import READERS, absent_in_file
 from colviews.sources.atlas_eventformat import read_key_map
 from colviews.truth import build_truth_jets
 from colviews.validate import validate_sample
 from colviews.views.events import EventViewConfig, build_event_view, load_event_view_config
 from colviews.views.jets import JetViewConfig, build_jet_view, load_jet_view_config
 from colviews.writers.h5 import JetExportConfig, load_jet_export_config, write_jet_export
-from colviews.writers.parquet import provenance_metadata, read_file_metadata, write_chunks
+from colviews.writers.parquet import ABSENT_COLLECTIONS_KEY, provenance_metadata, read_file_metadata, write_chunks
 
 _MAX_KEYS_SHOWN = 20  # problem keys printed per list; pairing_report.json has them all
 _INFO_MAX_EVENTS = 100  # `colviews info` reads at most this many events
@@ -49,8 +49,10 @@ def _convert_seed(config: SampleConfig, seed: int, input_base: Path, out: Path, 
         if output.exists():
             _log(f"skipped {output}: already exists")
             continue
+        path, schema = str(seed_directory / input_file), load_schema(source)
         metadata = provenance_metadata(config, seed, read_generation_provenance(seed_directory, config), input_file)
-        chunks = READERS[source](str(seed_directory / input_file), load_schema(source), step_size)
+        metadata[ABSENT_COLLECTIONS_KEY] = ",".join(absent_in_file(source, path, schema))
+        chunks = READERS[source](path, schema, step_size)
         n_events = write_chunks(_with_seed(chunks, seed), output, metadata)
         _log(f"wrote {output}: {n_events} events")
 
@@ -106,6 +108,16 @@ def _generation_of_converted_files(paths: Sequence[Path]) -> GenerationProvenanc
     if len(found) != 1:
         raise ValueError(f"{sorted(map(str, paths))}: converted files of one seed differ in generation provenance")
     return GenerationProvenance(*found.pop())
+
+
+def _absent_in_sources(sample_directory: Path, rows: Sequence[dict[str, Any]], sources: Iterable[str]) -> str:
+    """colviews.absent_collections of a file built from one seed's converted sources: what each source's file records
+    as absent, as <source>:<collection>, sorted and comma-joined, or empty. A seed has one file per source."""
+    absent = []
+    for source in sources:
+        names = read_file_metadata(sample_directory / rows[0][f"{source}_file"])[ABSENT_COLLECTIONS_KEY]
+        absent += [f"{source}:{name}" for name in names.split(",") if name]
+    return ",".join(sorted(absent))
 
 
 def _write_seed_view(
@@ -195,6 +207,7 @@ def _write_seed_jets(
     files = sorted({truth_file, *(row[f"{source}_file"] for source in sources for row in rows)})
     generation = _generation_of_converted_files([sample_directory / file for file in files])
     metadata = provenance_metadata(config, seed, generation, ",".join(files))
+    metadata[ABSENT_COLLECTIONS_KEY] = _absent_in_sources(sample_directory, rows, sources)
 
     events = {source: _paired_events(sample_directory, rows, source) for source in sources}
     # A truth file has the event order of its converted HepMC file, so the same manifest entries select its rows.
@@ -236,10 +249,13 @@ def _export_seed_jets(
 ) -> None:
     """Write `output`, the padded h5 file of one seed, from its jet view files (side -> path).
 
-    The file's input_file provenance names those files, relative to the sample directory.
+    The file's input_file provenance names those files, relative to the sample directory, and its absent_collections
+    is the union over them, since each side of a seed was built from the same sources.
     """
     files = sorted(path.relative_to(sample_directory).as_posix() for path in views.values())
     metadata = provenance_metadata(config, seed, _generation_of_converted_files(list(views.values())), ",".join(files))
+    per_view = [read_file_metadata(path)[ABSENT_COLLECTIONS_KEY].split(",") for path in views.values()]
+    metadata[ABSENT_COLLECTIONS_KEY] = ",".join(sorted({name for names in per_view for name in names if name}))
     rows = {side: ak.from_parquet(path) for side, path in views.items()}
     n_paired = write_jet_export(rows, export_config, output, metadata)
     _log(f"wrote {output}: {n_paired} paired jets")

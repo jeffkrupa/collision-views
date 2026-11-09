@@ -6,7 +6,7 @@ jet-constituent pair and become, here, a list of constituent indices on each jet
 energies GeV; the schema's units convert them to mm and GeV.
 """
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 
 import awkward as ak
 import numpy as np
@@ -14,7 +14,7 @@ import uproot
 
 from colviews.links import index_table_to_lists
 from colviews.schema import LinkSpec, SourceSchema
-from colviews.sources.uproot_common import iterate_tree
+from colviews.sources.uproot_common import absent_collections, empty_lists, iterate_tree
 
 _NAN = np.float32(np.nan)
 
@@ -57,6 +57,11 @@ def _table_columns(link: LinkSpec) -> tuple[str, str]:
     return f"{link.table}_{link.parent}", f"{link.table}_{link.child}"
 
 
+def _target_is_absent(link: LinkSpec, absent: Collection[str]) -> bool:
+    """True if the collection an index_table link points at (it has one target) is one the file does not store."""
+    return next(iter(link.targets.values())) in absent
+
+
 def _no_value_to_nan(objects: ak.Array, no_value: ak.Array, fields: Sequence[str]) -> ak.Array:
     """`objects` (var * record) with `fields` set to float32 NaN where `no_value` (var * bool, per object) is True."""
     columns = {
@@ -87,17 +92,34 @@ def read_events(path: str, schema: SourceSchema, step_size: int) -> Iterator[ak.
     is negative; gen_part eta and phi where pt == 0 (the incoming partons, which have no direction). Integer fields and
     `raw` keep the file's values.
 
-    Raises ValueError, from index_table_to_lists, on a table row whose jet index is outside the event's jets.
+    A collection the file does not store has no object in any event and keeps its columns. A link into one stays
+    unresolved: -1 for each row of its table, or an empty list per jet if the table went with its target.
+
+    Raises ValueError, from index_table_to_lists, on a table row whose jet index is outside the event's jets, and from
+    iterate_tree when a table is missing while both its owner and its target are stored.
     """
+    with uproot.open(path) as file:
+        stored = file[schema.tree].keys()
+    absent = set(absent_collections(stored, schema, member_branches))
     links = [(collection.name, link) for collection in schema.collections for link in collection.links]
-    table_columns = [column for _, link in links for column in _table_columns(link)]
+    table_columns = [
+        column
+        for name, link in links
+        if name not in absent
+        for column in _table_columns(link)
+        if column in stored or not _target_is_absent(link, absent)
+    ]
     for events, tables in iterate_tree(path, schema, step_size, member_branches, table_columns):
         for name, (flag, fields) in _NO_VALUE_WHERE_NEGATIVE.items():
             events[name] = _no_value_to_nan(events[name], events[name][flag] < 0, fields)
         # With pt == 0 the stored eta is ROOT's flag for rho = 0, and phi is 0 (docs/DECISIONS.md, D14).
         events["gen_part"] = _no_value_to_nan(events["gen_part"], events["gen_part"].pt == 0, ("eta", "phi"))
+        no_rows = empty_lists(len(events), "int32")
         for name, link in links:
             parent, child = _table_columns(link)
-            indices = index_table_to_lists(tables[parent], tables[child], ak.num(events[name]))
+            n_owners = ak.num(events[name])
+            indices = index_table_to_lists(tables.get(parent, no_rows), tables.get(child, no_rows), n_owners)
+            if _target_is_absent(link, absent):  # the rows point at a collection this file does not store
+                indices = ak.full_like(indices, -1)
             events[name] = ak.with_field(events[name], indices, f"{link.name}_index")
         yield events

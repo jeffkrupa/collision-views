@@ -12,7 +12,7 @@ from colviews import __version__
 from colviews.cli import main
 from colviews.samples import load_sample
 from colviews.schema import load_schema
-from colviews.sources import READERS
+from colviews.sources import READERS, absent_in_file
 from colviews.writers.parquet import read_file_metadata
 
 SAMPLE_NAME = "prod100k_v1_ttbar_13TeV"
@@ -133,6 +133,14 @@ def test_atlas_keeps_link_columns_with_their_unresolved_value(written):
 
 
 @pytest.mark.parametrize("source", SOURCES)
+def test_on_the_test_seed_no_collection_is_absent(converted, testdata, source):
+    """A misspelt container in a schema now reads as an absent collection: this test is what catches it."""
+    config = load_sample(SAMPLE_NAME)
+    assert absent_in_file(source, str(testdata / config.sources[source]), load_schema(source)) == []
+    assert read_file_metadata(_output_file(converted, source))["colviews.absent_collections"] == ""
+
+
+@pytest.mark.parametrize("source", SOURCES)
 def test_provenance_metadata(converted, source):
     config = load_sample(SAMPLE_NAME)
     assert read_file_metadata(_output_file(converted, source)) == {
@@ -143,6 +151,7 @@ def test_provenance_metadata(converted, source):
         "colviews.seed": str(SEED),
         "colviews.version": __version__,
         "colviews.input_file": config.sources[source],
+        "colviews.absent_collections": "",
     }
 
 
