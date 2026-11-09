@@ -18,6 +18,7 @@ src/colviews/
     hepmc3.py                read_events for HepMC3
   links.py                   link resolution, no experiment knowledge
   pairing.py                 the manifest
+  failures.py                running one seed of a stage, and the record of a seed left out
   truth.py                   common truth, computed once from HepMC
   views/common.py            helpers shared by the views
   views/events.py            event-level view
@@ -25,7 +26,7 @@ src/colviews/
   views/jets_export.yaml     which jet-table features the h5 export carries, and each list's size
   writers/parquet.py         Parquet output and provenance metadata
   writers/h5.py              padded h5 export of the jet table
-  cli.py                     colviews convert | pair | build truth | build jets | build events | export jets | validate | info
+  cli.py                     colviews convert | pair | build truth | build jets | build events | export jets | validate [--view events|jets] | info
 ```
 
 Experiment-specific names and units live only in `schemas/` and in the `sources/` module of that experiment.
@@ -128,6 +129,7 @@ A shallow-copy field becomes the column `<prefix>_<field>` on the collection, he
 <out>/<sample>/views/events/seed<N>.parquet
 <out>/<sample>/views/jets/<side>/seed<N>.parquet       side: truth or a reco source name
 <out>/<sample>/export/jets/seed<N>.h5                  padded arrays; the first n_paired rows of every side are the triplets
+<out>/<sample>/failed/<stage>/seed<N>.txt              a seed left out; stage: convert, build_truth, build_events, build_jets, export_jets
 ```
 
 Every Parquet file carries in its key-value metadata: `colviews.production` (e.g. `prod100k_v1`),
@@ -142,3 +144,13 @@ over the sources of their seed, as `<source>:<collection>`. An empty list with i
 Reading such seeds together needs a permissive concatenation: `pa.concat_tables` with `promote_options="permissive"`, a pyarrow dataset, or
 `ak.concatenate` work; `pa.concat_tables` with its default and `ak.from_parquet` on a list of files do not. The canonical fields always agree.
 Outputs contain no timestamps, so reruns are byte-identical.
+
+A record's first line is `<ExceptionType>: <message>`, and the traceback follows. It is removed when that stage completes for that seed. Rerunning a stage retries its failed seeds.
+
+| Command | 0 | 3 | 1 |
+|---|---|---|---|
+| the five stages | no seed failed | finished, some seeds left out | nothing to do, or every seed attempted failed |
+| `pair` | every key paired, or only seeds with no rows at all were left out | every missing key belongs to a seed with a `convert` record | nothing paired, a duplicated key, or a missing key with no record |
+| `validate` | no problem and no record | no problem, but a seed has a record | any problem |
+
+`validate --view events` (the default) checks the event views. `--view jets` checks that every seed with paired rows has its jet-view file for each side and its h5 file, and totals `colviews.unexpected_missing` and `colviews.absent_collections`. A record excuses the missing outputs of its seed and nothing else. `colviews.absent_collections` is required on source and view files, not on `truth/` or the manifest.

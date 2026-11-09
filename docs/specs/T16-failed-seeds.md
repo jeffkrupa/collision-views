@@ -24,7 +24,7 @@ of other sources of that seed that were finished stay, as they do today, and `co
 
 - Everything the configuration alone can show raises before the first seed: load every source's schema and the view or export config before the loop. Move `_check_nullable_names` from `write_jet_export`
   into `load_jet_export_config`, which is where the T15 review suggested.
-- A feature named in `jets_export.yaml` that is not in the rows (`writers/h5.py`, the `no field` error) can only be seen with data. Raise it as a new `MissingFeatureError(ValueError)`, defined in `writers/h5.py`, and let it through the
+- A feature, list or `event` block named in `jets_export.yaml` that is not in the rows (`writers/h5.py`, the `no field` error) can only be seen with data. Raise it as a new `MissingFeatureError(ValueError)`, defined in `writers/h5.py`, and let it through the
   helper uncaught. Existing tests of that error stay valid.
 
 Everything else that a seed raises is that seed's failure, including a duplicated key on a side, a partly present collection, a missing input file and a missing `PROVENANCE`.

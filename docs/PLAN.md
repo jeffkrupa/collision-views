@@ -51,7 +51,7 @@ T17 and T18 wait for the lead's answers on the site and the S3DF block (Q6).
 |---|---|---|---|---|
 | T14 | 0 | Reader: a collection absent from a file reads as empty and is recorded | – | merged (a6f3f72) |
 | T15 | 0 | Export: a missing value never stops it; negative-energy members flagged; truth list 120 | – | merged (8066d37) |
-| T16 | 1 | A seed that fails is skipped and listed across the CLI; sample configs for the other six processes | T14, T15 | implementing |
+| T16 | 1 | A seed that fails is skipped and listed across the CLI; sample configs for the other six processes | T14, T15 | merged (cd8c1ad) |
 | T17 | 2 | Staging of the missing inputs; batch submission | T16 | – |
 | T18 | 3 | Run, validate, size and runtime table | T17 | – |
 
