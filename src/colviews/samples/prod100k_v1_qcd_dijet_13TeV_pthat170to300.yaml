@@ -1,0 +1,9 @@
+name: prod100k_v1_qcd_dijet_13TeV_pthat170to300    # must equal the file name; names the output directory
+sample: qcd_dijet_13TeV_pthat170to300
+production: prod100k_v1
+seed_directory: "seed{seed}"
+provenance_file: PROVENANCE
+sources:
+  hepmc3: gen/events.hepmc3.gz
+  atlas_physlite: atlas/DAOD_PHYSLITE.out.pool.root
+  cms_nano: cms/step6_nano.root

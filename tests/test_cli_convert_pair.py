@@ -217,9 +217,17 @@ def test_interrupted_conversion_resumes_only_the_missing_file(testdata, converte
     assert _output_file(out, "cms_nano").read_bytes() == _output_file(converted, "cms_nano").read_bytes()
 
 
-def test_a_seed_without_a_directory_raises(testdata, tmp_path):
-    with pytest.raises(ValueError, match="provenance file is absent"):
-        _convert(testdata, tmp_path, "--seeds", "999")
+def _convert_record(out: Path, seed: int) -> Path:
+    return out / SAMPLE_NAME / "failed" / "convert" / f"seed{seed}.txt"
+
+
+def test_a_seed_without_a_directory_is_left_out_and_recorded(testdata, tmp_path, capsys):
+    capsys.readouterr()
+    assert _convert(testdata, tmp_path, "--seeds", "999") == 1
+    first_line = _convert_record(tmp_path, 999).read_text().splitlines()[0]
+    assert first_line == f"ValueError: {testdata.parent}/seed999/PROVENANCE: provenance file is absent"
+    assert f"seed 999: convert failed, left out: {first_line}" in capsys.readouterr().err
+    assert list(tmp_path.glob(f"{SAMPLE_NAME}/*/seed999.parquet")) == []
 
 
 def test_truncated_hepmc_input_fails_and_leaves_no_output_for_a_rerun_to_skip(testdata, tmp_path):
@@ -231,9 +239,10 @@ def test_truncated_hepmc_input_fails_and_leaves_no_output_for_a_rerun_to_skip(te
     out = tmp_path / "out"
 
     arguments = ["convert", SAMPLE_NAME, "--input-base", str(seed_directory.parent), "--out", str(out)]
-    with pytest.raises(ValueError, match="truncated or corrupt"):
-        main([*arguments, "--step-size", "10"])  # complete chunks have been written before the end is reached
+    # complete chunks have been written before the end is reached
+    assert main([*arguments, "--step-size", "10"]) == 1
 
+    assert "truncated or corrupt" in _convert_record(out, SEED).read_text().splitlines()[0]
     assert list((out / SAMPLE_NAME / "hepmc3").iterdir()) == []
 
 

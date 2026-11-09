@@ -351,20 +351,21 @@ def test_nullable_event_feature_gets_a_valid_array(tmp_path):
         assert _unexpected_missing(file) == {}
 
 
-def test_a_nullable_name_not_exported_by_its_list_raises_naming_side_list_and_name(tmp_path):
-    rows = _three_sides([_row(1, 0, 0, (_member(1.0, value=NAN),))])
+def _load_export_config_with(monkeypatch: pytest.MonkeyPatch, side: str, block: dict) -> JetExportConfig:
+    monkeypatch.setattr(h5_writer.yaml, "safe_load", lambda _: {side: block})
+    return load_jet_export_config()
+
+
+def test_a_nullable_name_not_exported_by_its_list_raises_naming_side_list_and_name(monkeypatch):
+    block = {"jet": ["pt"], "lists": {"member": {"max_members": 3, "features": ["value"], "nullable": ["valu"]}}}
     with pytest.raises(ValueError, match="truth/member.*valu"):
-        _write(tmp_path, rows, _with_list(replace(_MEMBER, nullable=frozenset({"valu"}))))
-    assert list(tmp_path.iterdir()) == []
+        _load_export_config_with(monkeypatch, "truth", block)
 
 
-def test_a_nullable_name_not_exported_by_its_side_raises_naming_side_and_name(tmp_path):
-    rows = _three_sides([_row(1, 0, 0)])
-    rows["reco_a"] = _rows([_row(1, 0, 0, pt=NAN)])
-    config = JetExportConfig({**CONFIG.sides, "reco_a": replace(_SIDE, nullable=frozenset({"ptt"}))})
+def test_a_nullable_name_not_exported_by_its_side_raises_naming_side_and_name(monkeypatch):
+    block = {"jet": ["pt"], "nullable": ["ptt"], "lists": {}}
     with pytest.raises(ValueError, match="reco_a.*ptt"):
-        _write(tmp_path, rows, config)
-    assert list(tmp_path.iterdir()) == []
+        _load_export_config_with(monkeypatch, "reco_a", block)
 
 
 def test_a_missing_field_raises_naming_it(tmp_path):

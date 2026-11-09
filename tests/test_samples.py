@@ -51,6 +51,25 @@ def test_packaged_sample_has_the_three_source_files(config):
     )
 
 
+@pytest.mark.parametrize(
+    "card",
+    [
+        "ttbar_13TeV",
+        "zee_13TeV",
+        "zmumu_13TeV",
+        "qcd_dijet_13TeV_pthat80to120",
+        "qcd_dijet_13TeV_pthat170to300",
+        "qcd_dijet_13TeV_pthat470to600",
+        "qcd_dijet_13TeV_pthat1800to2400",
+    ],
+)
+def test_the_seven_samples_load_and_differ_only_in_name_and_sample(config, card):
+    other = load_sample(f"prod100k_v1_{card}")
+    assert other.name == f"prod100k_v1_{card}"
+    assert other.sample == card
+    assert replace(other, name=config.name, sample=config.sample) == config
+
+
 def test_unknown_sample_raises():
     with pytest.raises(FileNotFoundError):
         load_sample("no_such_sample")

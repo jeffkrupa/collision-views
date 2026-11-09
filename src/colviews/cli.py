@@ -1,11 +1,15 @@
 """The `colviews` command line: `convert` turns input files into per-source Parquet, `pair` builds the manifest,
 `build truth` writes the common truth jets, `build events` and `build jets` write the event-level and jet-level views,
 `export jets` writes the padded h5 files of the jet view, `validate` checks a sample's output, and `info` describes one
-input file."""
+input file.
+
+A seed that cannot be processed is left out and listed (colviews.failures), and the run goes on. The exit status is 0
+when no seed failed, 3 when it finished with some seeds left out and some not, and 1 when there was nothing to do or
+every seed attempted failed (docs/DECISIONS.md, D28)."""
 
 import argparse
 import sys
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from itertools import groupby
 from pathlib import Path
 from typing import Any
@@ -15,24 +19,52 @@ import numpy as np
 import pyarrow.parquet as pq
 import uproot
 
-from colviews.pairing import EventKey, build_manifest, write_manifest
+from colviews.failures import EXIT_SEEDS_FAILED, attempt_seed, failed_seeds
+from colviews.pairing import EventKey, PairingReport, build_manifest, write_manifest
 from colviews.samples import GenerationProvenance, SampleConfig, find_seeds, load_sample, read_generation_provenance
-from colviews.schema import load_schema
+from colviews.schema import SourceSchema, load_schema
 from colviews.sources import READERS, absent_in_file
 from colviews.sources.atlas_eventformat import read_key_map
 from colviews.truth import build_truth_jets
-from colviews.validate import validate_sample
+from colviews.validate import ValidationSummary, summarise_sample, validate_sample
 from colviews.views.events import EventViewConfig, build_event_view, load_event_view_config
 from colviews.views.jets import JetViewConfig, build_jet_view, load_jet_view_config
 from colviews.writers.h5 import JetExportConfig, load_jet_export_config, read_unexpected_missing, write_jet_export
 from colviews.writers.parquet import ABSENT_COLLECTIONS_KEY, provenance_metadata, read_file_metadata, write_chunks
 
-_MAX_KEYS_SHOWN = 20  # problem keys printed per list; pairing_report.json has them all
+_MAX_KEYS_SHOWN = 20  # problem keys, or failed seeds, printed per list; pairing_report.json has all the keys
 _INFO_MAX_EVENTS = 100  # `colviews info` reads at most this many events
 
 
 def _log(message: str) -> None:
     print(message, file=sys.stderr)
+
+
+def _first_seeds(seeds: Sequence[int]) -> str:
+    """At most _MAX_KEYS_SHOWN seeds, comma-separated; says so if there are more."""
+    more = "" if len(seeds) <= _MAX_KEYS_SHOWN else f" (first {_MAX_KEYS_SHOWN} of {len(seeds)})"
+    return ", ".join(map(str, seeds[:_MAX_KEYS_SHOWN])) + more
+
+
+def _run_seeds(sample_directory: Path, stage: str, seeds: Iterable[int], work: Callable[[int], None]) -> list[int]:
+    """Call `work` for each seed, in order. A seed that fails is recorded (colviews.failures), logged and left out, and
+    the others carry on. Returns the seeds that failed."""
+    failed = []
+    for seed in seeds:
+        first_line = attempt_seed(sample_directory, stage, seed, work)
+        if first_line is not None:
+            _log(f"seed {seed}: {stage} failed, left out: {first_line}")
+            failed.append(seed)
+    return failed
+
+
+def _finish_stage(stage: str, n_attempted: int, failed: Sequence[int]) -> int:
+    """The exit status of a stage that attempted `n_attempted` seeds. When any failed, this logs the stage's last line:
+    how many, out of those attempted, and which."""
+    if not failed:
+        return 0
+    _log(f"{stage}: seeds failed: {len(failed)} of {n_attempted} attempted ({_first_seeds(failed)})")
+    return 1 if len(failed) == n_attempted else EXIT_SEEDS_FAILED
 
 
 def _with_seed(chunks: Iterable[ak.Array], seed: int) -> Iterator[ak.Array]:
@@ -41,7 +73,9 @@ def _with_seed(chunks: Iterable[ak.Array], seed: int) -> Iterator[ak.Array]:
         yield ak.with_field(chunk, np.full(len(chunk), seed, dtype=np.int64), "seed")
 
 
-def _convert_seed(config: SampleConfig, seed: int, input_base: Path, out: Path, step_size: int) -> None:
+def _convert_seed(
+    config: SampleConfig, schemas: dict[str, SourceSchema], seed: int, input_base: Path, out: Path, step_size: int
+) -> None:
     """Convert one seed's input files, skipping any source whose output exists."""
     seed_directory = input_base / config.seed_directory.format(seed=seed)
     for source, input_file in config.sources.items():
@@ -49,23 +83,28 @@ def _convert_seed(config: SampleConfig, seed: int, input_base: Path, out: Path, 
         if output.exists():
             _log(f"skipped {output}: already exists")
             continue
-        path, schema = str(seed_directory / input_file), load_schema(source)
+        path = str(seed_directory / input_file)
         metadata = provenance_metadata(config, seed, read_generation_provenance(seed_directory, config), input_file)
-        metadata[ABSENT_COLLECTIONS_KEY] = ",".join(absent_in_file(source, path, schema))
-        chunks = READERS[source](path, schema, step_size)
+        metadata[ABSENT_COLLECTIONS_KEY] = ",".join(absent_in_file(source, path, schemas[source]))
+        chunks = READERS[source](path, schemas[source], step_size)
         n_events = write_chunks(_with_seed(chunks, seed), output, metadata)
         _log(f"wrote {output}: {n_events} events")
 
 
 def _run_convert(args: argparse.Namespace) -> int:
     config = load_sample(args.sample)
+    schemas = {source: load_schema(source) for source in config.sources}  # a mistake here must not look like a bad seed
     seeds = args.seeds or find_seeds(args.input_base, config)
     if not seeds:
         _log(f"no seed directory matching {config.seed_directory!r} under {args.input_base}")
         return 1
-    for seed in seeds:
-        _convert_seed(config, seed, args.input_base, args.out, args.step_size)
-    return 0
+    failed = _run_seeds(
+        args.out / config.name,
+        "convert",
+        seeds,
+        lambda seed: _convert_seed(config, schemas, seed, args.input_base, args.out, args.step_size),
+    )
+    return _finish_stage("convert", len(seeds), failed)
 
 
 def _log_keys(description: str, keys: Sequence[EventKey]) -> None:
@@ -73,6 +112,18 @@ def _log_keys(description: str, keys: Sequence[EventKey]) -> None:
     if keys:
         shown = ", ".join(map(str, keys[:_MAX_KEYS_SHOWN]))
         _log(f"    {description} (first {min(len(keys), _MAX_KEYS_SHOWN)} of {len(keys)}): {shown}")
+
+
+def _pair_status(report: PairingReport, left_out_by_convert: Iterable[int]) -> int:
+    """The exit status of `pair` (docs/specs/T16-failed-seeds.md).
+
+    left_out_by_convert: the seeds with a `convert` record, which explain any keys of theirs that are missing.
+    """
+    missing = {key for keys in report.missing.values() for key in keys}
+    unexplained = {seed for seed, _ in missing} - set(left_out_by_convert)
+    if report.n_paired == 0 or any(report.duplicates.values()) or unexplained:
+        return 1
+    return EXIT_SEEDS_FAILED if missing else 0
 
 
 def _run_pair(args: argparse.Namespace) -> int:
@@ -87,7 +138,10 @@ def _run_pair(args: argparse.Namespace) -> int:
         _log(f"  {source}: {report.n_events[source]} events, {len(missing)} keys missing, {len(duplicates)} duplicated")
         _log_keys("missing", missing)
         _log_keys("duplicated", duplicates)
-    return 0 if report.ok else 1
+    left_out = failed_seeds(sample_directory, "convert")
+    if left_out:
+        _log(f"{config.name}: {len(left_out)} seeds left out by `convert` (failed/convert/): {_first_seeds(left_out)}")
+    return _pair_status(report, left_out)
 
 
 def _paired_events(sample_directory: Path, rows: Sequence[dict[str, Any]], source: str) -> ak.Array:
@@ -149,9 +203,9 @@ def _write_seed_view(
 
 def _paired_manifest_rows(
     config: SampleConfig, sample_directory: Path, sources: Iterable[str]
-) -> list[dict[str, Any]] | None:
-    """The manifest's paired rows, sorted by (seed, event_number). None, after saying why, if the sample lacks one of
-    `sources` or has no manifest."""
+) -> dict[int, list[dict[str, Any]]] | None:
+    """The manifest's paired rows of each seed, sorted by (seed, event_number). None, after saying why, if the sample
+    lacks one of `sources` or has no manifest."""
     missing = sorted(set(sources) - set(config.sources))
     if missing:
         _log(f"{config.name}: the view needs sources {missing}, which the sample does not have")
@@ -164,19 +218,23 @@ def _paired_manifest_rows(
     paired = [row for row in rows if row["paired"]]
     if len(paired) < len(rows):
         _log(f"{config.name}: left out {len(rows) - len(paired)} unpaired rows of {len(rows)}")
-    return paired
+    return {seed: list(seed_rows) for seed, seed_rows in groupby(paired, key=lambda row: row["seed"])}
 
 
 def _run_build_events(args: argparse.Namespace) -> int:
     config = load_sample(args.sample)
     view_config = load_event_view_config()
     sample_directory = args.out / config.name
-    paired = _paired_manifest_rows(config, sample_directory, [*view_config.object_lists, view_config.truth_source])
-    if paired is None:
+    rows = _paired_manifest_rows(config, sample_directory, [*view_config.object_lists, view_config.truth_source])
+    if rows is None:
         return 1
-    for seed, seed_rows in groupby(paired, key=lambda row: row["seed"]):
-        _write_seed_view(config, view_config, sample_directory, seed, list(seed_rows))
-    return 0
+    failed = _run_seeds(
+        sample_directory,
+        "build_events",
+        rows,
+        lambda seed: _write_seed_view(config, view_config, sample_directory, seed, rows[seed]),
+    )
+    return _finish_stage("build_events", len(rows), failed)
 
 
 def _write_seed_jets(
@@ -190,7 +248,7 @@ def _write_seed_jets(
     whose file exists.
 
     The files' input_file provenance names the converted files and the truth file, relative to the sample directory.
-    Raises ValueError if the truth file does not hold the seed's events.
+    Raises FileNotFoundError if the seed has no truth file, and ValueError if it does not hold the seed's events.
     """
     outputs = {
         side: sample_directory / "views" / "jets" / side / f"seed{seed}.parquet"
@@ -205,6 +263,8 @@ def _write_seed_jets(
 
     sources = [*view_config.reco, view_config.truth_source]
     truth_file = f"truth/seed{seed}.parquet"
+    if not (sample_directory / truth_file).exists():
+        raise FileNotFoundError(f"{sample_directory / truth_file}: no truth jets; run `colviews build truth` first")
     files = sorted({truth_file, *(row[f"{source}_file"] for source in sources for row in rows)})
     generation = _generation_of_converted_files([sample_directory / file for file in files])
     metadata = provenance_metadata(config, seed, generation, ",".join(files))
@@ -227,17 +287,16 @@ def _run_build_jets(args: argparse.Namespace) -> int:
     config = load_sample(args.sample)
     view_config = load_jet_view_config()
     sample_directory = args.out / config.name
-    paired = _paired_manifest_rows(config, sample_directory, [*view_config.reco, view_config.truth_source])
-    if paired is None:
+    rows = _paired_manifest_rows(config, sample_directory, [*view_config.reco, view_config.truth_source])
+    if rows is None:
         return 1
-    for seed in sorted({row["seed"] for row in paired}):
-        truth_file = sample_directory / "truth" / f"seed{seed}.parquet"
-        if not truth_file.exists():
-            _log(f"{truth_file}: no truth jets; run `colviews build truth` first")
-            return 1
-    for seed, seed_rows in groupby(paired, key=lambda row: row["seed"]):
-        _write_seed_jets(config, view_config, sample_directory, seed, list(seed_rows))
-    return 0
+    failed = _run_seeds(
+        sample_directory,
+        "build_jets",
+        rows,
+        lambda seed: _write_seed_jets(config, view_config, sample_directory, seed, rows[seed]),
+    )
+    return _finish_stage("build_jets", len(rows), failed)
 
 
 def _export_seed_jets(
@@ -245,14 +304,23 @@ def _export_seed_jets(
     export_config: JetExportConfig,
     sample_directory: Path,
     seed: int,
-    views: dict[str, Path],
-    output: Path,
-) -> None:
-    """Write `output`, the padded h5 file of one seed, from its jet view files (side -> path).
+) -> Path | None:
+    """Write export/jets/seed<N>.h5, the padded file of one seed, from its jet view files, and return its path. Returns
+    None if the file exists.
 
-    The file's input_file provenance names those files, relative to the sample directory, and its absent_collections
-    is the union over them, since each side of a seed was built from the same sources.
+    The file's input_file provenance names the view files, relative to the sample directory, and its absent_collections
+    is the union over them, since each side of a seed was built from the same sources. Raises FileNotFoundError naming
+    any side's view file that is missing.
     """
+    output = sample_directory / "export" / "jets" / f"seed{seed}.h5"
+    if output.exists():
+        _log(f"skipped {output}: already exists")
+        return None
+    view_directory = sample_directory / "views" / "jets"
+    views = {side: view_directory / side / f"seed{seed}.parquet" for side in export_config.sides}
+    missing = [str(path) for path in views.values() if not path.exists()]
+    if missing:
+        raise FileNotFoundError(f"{', '.join(missing)}: no jet view; run `colviews build jets` first")
     files = sorted(path.relative_to(sample_directory).as_posix() for path in views.values())
     metadata = provenance_metadata(config, seed, _generation_of_converted_files(list(views.values())), ",".join(files))
     per_view = [read_file_metadata(path)[ABSENT_COLLECTIONS_KEY].split(",") for path in views.values()]
@@ -260,6 +328,7 @@ def _export_seed_jets(
     rows = {side: ak.from_parquet(path) for side, path in views.items()}
     n_paired = write_jet_export(rows, export_config, output, metadata)
     _log(f"wrote {output}: {n_paired} paired jets")
+    return output
 
 
 def _log_unexpected_missing(output: Path) -> None:
@@ -286,23 +355,17 @@ def _run_export_jets(args: argparse.Namespace) -> int:
         _log(f"{view_directory}: no jet view (seed*.parquet); run `colviews build jets` first")
         return 1
 
-    to_export = []
-    for seed in seeds:
-        output = sample_directory / "export" / "jets" / f"seed{seed}.h5"
-        if output.exists():
-            _log(f"skipped {output}: already exists")
-            continue
-        views = {side: view_directory / side / f"seed{seed}.parquet" for side in export_config.sides}
-        missing = [str(path) for path in views.values() if not path.exists()]
-        if missing:
-            _log(f"{', '.join(missing)}: no jet view; run `colviews build jets` first")
-            return 1
-        to_export.append((seed, views, output))
-    for seed, views, output in to_export:
-        _export_seed_jets(config, export_config, sample_directory, seed, views, output)
-    for _, _, output in to_export:  # after every `wrote` line, so that they are visible at the end of the run
+    written: list[Path] = []
+
+    def export_seed(seed: int) -> None:
+        output = _export_seed_jets(config, export_config, sample_directory, seed)
+        if output is not None:
+            written.append(output)
+
+    failed = _run_seeds(sample_directory, "export_jets", seeds, export_seed)
+    for output in written:  # after every `wrote` line, so that they are visible at the end of the run
         _log_unexpected_missing(output)
-    return 0
+    return _finish_stage("export_jets", len(seeds), failed)
 
 
 def _build_seed_truth(config: SampleConfig, sample_directory: Path, hepmc_file: Path) -> None:
@@ -334,19 +397,42 @@ def _run_build_truth(args: argparse.Namespace) -> int:
     if not hepmc_files:
         _log(f"{sample_directory / 'hepmc3'}: no converted HepMC files (seed*.parquet); run `colviews convert` first")
         return 1
-    for hepmc_file in hepmc_files:
-        _build_seed_truth(config, sample_directory, hepmc_file)
-    return 0
+    file_of_seed = {int(path.stem.removeprefix("seed")): path for path in hepmc_files}
+    failed = _run_seeds(
+        sample_directory,
+        "build_truth",
+        file_of_seed,
+        lambda seed: _build_seed_truth(config, sample_directory, file_of_seed[seed]),
+    )
+    return _finish_stage("build_truth", len(file_of_seed), failed)
+
+
+def _log_summary(name: str, summary: ValidationSummary, view: str) -> None:
+    """What `validate` logs whether or not there are problems (docs/specs/T16-failed-seeds.md)."""
+    _log(f"{name}: {summary.n_seeds_with_paired_rows} seeds with paired rows")
+    for stage, seeds in summary.failed_seeds.items():
+        _log(f"  {stage}: seeds failed: {len(seeds)}" + (f" ({_first_seeds(seeds)})" if seeds else ""))
+    if view == "jets":
+        totals = ", ".join(f"{feature}: {count}" for feature, count in summary.unexpected_missing.items())
+        _log(f"  values missing where none were expected, over the h5 files: {totals or 'none'}")
+        absent = ", ".join(f"{key}: {count}" for key, count in summary.seeds_per_absent_collection.items())
+        _log(f"  seeds per collection absent from the input: {absent or 'none'}")
 
 
 def _run_validate(args: argparse.Namespace) -> int:
     config = load_sample(args.sample)
-    problems = validate_sample(args.out / config.name, config)
+    sample_directory = args.out / config.name
+    problems = validate_sample(sample_directory, config, args.view)
     for problem in problems:
         _log(problem)
+    summary = summarise_sample(sample_directory, args.view)
+    _log_summary(config.name, summary, args.view)
     if problems:
         _log(f"{config.name}: {len(problems)} problems found")
         return 1
+    if any(summary.failed_seeds.values()):
+        _log(f"{config.name}: valid, with seeds left out")
+        return EXIT_SEEDS_FAILED
     _log(f"{config.name}: valid")
     return 0
 
@@ -433,6 +519,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     validate = commands.add_parser("validate", help="check a sample's output; exits non-zero naming any problem")
     validate.add_argument("sample", help="sample config name (samples/<name>.yaml)")
     validate.add_argument("--out", type=Path, required=True, help="output directory given to `convert`")
+    validate.add_argument(
+        "--view",
+        choices=("events", "jets"),
+        default="events",
+        help="the view whose output to check (default: events); the jet-level run validates with jets",
+    )
     validate.set_defaults(run=_run_validate)
 
     info = commands.add_parser("info", help="identify an input file and summarise its first events")
