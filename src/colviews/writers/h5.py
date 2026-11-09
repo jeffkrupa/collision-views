@@ -9,9 +9,16 @@ One file per seed, derived from the Parquet jet table, which stays the store:
     /<side>/<list>/mask                                     bool, same shape; True where a member is present
     /<side>/<list>/n_total                                  int32, shape (n_rows,); members before truncation
 
-Root attributes: the provenance keys of docs/DESIGN.md and n_paired (int64). A dotted feature name is a path into
-nested records; in the file its dots become underscores. A nullable feature has a companion bool `<feature>_valid` of
-its shape.
+Root attributes: the provenance keys of docs/DESIGN.md, n_paired (int64) and colviews.unexpected_missing (below). A
+dotted feature name is a path into nested records; in the file its dots become underscores.
+
+A missing value never stops the run (docs/DECISIONS.md, D27). A NaN or null in a feature declared nullable is written
+as 0, with False in its companion bool `<feature>_valid` of the same shape. In any other feature, shifted and
+significances included, it is also written as 0, with no companion, and counted: the root attribute
+colviews.unexpected_missing is a JSON object, with sorted keys, from `<side>/<list or jet or event>/<feature>` (the
+feature as named in the file) to the number of such entries in the file, and `{}` when there are none. Mistakes in the
+configuration or in the structure of the input still raise: a feature that does not exist in the rows, a key on two
+rows of a side.
 
 Row order is the pairing. On every side the first n_paired rows are the complete triplets, a truth jet with a partner on
 every reconstruction side, and row i < n_paired of every side is the same triplet, ordered by (event_number, pair_id).
@@ -21,6 +28,7 @@ side is single-detector use, and permuting one side's first n_paired rows is the
 Everything experiment-specific is in views/jets_export.yaml.
 """
 
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib import resources
@@ -37,6 +45,7 @@ from colviews.writers.parquet import atomic_output
 _KEY_FIELDS = ("seed", "event_number", "pair_id", "jet_index")
 _SORT_FIELD = "log_pt"  # every member list of the jet view has it
 _ROWS_PER_CHUNK = 256
+_UNEXPECTED_MISSING_ATTRIBUTE = "colviews.unexpected_missing"
 
 
 @dataclass(frozen=True)
@@ -169,26 +178,27 @@ def _column(records: ak.Array, name: str, where: str) -> ak.Array:
     return column
 
 
-def _checked_values(
-    column: ak.Array | np.ndarray, nullable: bool, where: str, name: str,
-) -> tuple[np.ndarray, np.ndarray]:
-    """A one-dimensional column as (values, has_value), values in the column's own dtype and 0 where there is no value.
-
-    A null or a NaN has no value. Raises ValueError naming `where` and `name` if that happens and `nullable` is False.
-    """
+def _values_and_presence(column: ak.Array | np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """A one-dimensional column as (values, has_value), values in the column's own dtype and 0 where there is no value,
+    which is a null or a NaN."""
     stored = ak.to_numpy(column, allow_missing=True)
     has_value = ~np.ma.getmaskarray(stored)
     values = np.array(np.ma.filled(stored, 0))
     if np.issubdtype(values.dtype, np.floating):
         has_value &= ~np.isnan(values)
         values[~has_value] = 0
-    if not nullable and not has_value.all():
-        raise ValueError(f"{where}/{name}: {np.count_nonzero(~has_value)} entries have no value and it is not nullable")
     return values, has_value
 
 
+def _counted_missing(where: str, name: str, has_value: np.ndarray) -> dict[str, int]:
+    """{`where`/`name` as named in the file: the entries with no value}, or nothing if every entry has one."""
+    n_missing = int(np.count_nonzero(~has_value))
+    return {f"{where}/{name.replace('.', '_')}": n_missing} if n_missing else {}
+
+
 def _float64(column: ak.Array) -> np.ndarray:
-    return np.asarray(ak.to_numpy(column), dtype=np.float64)
+    """A one-dimensional column as float64, NaN where it is null."""
+    return np.ma.filled(ak.to_numpy(column, allow_missing=True).astype(np.float64), np.nan)
 
 
 def _shifted(rows: ak.Array, members: ak.Array, entry: Shifted, where: str) -> np.ndarray:
@@ -241,29 +251,33 @@ def _write_dataset(group: h5py.Group, name: str, data: np.ndarray) -> None:
 
 def _write_one_per_row(
     group: h5py.Group, records: ak.Array, names: Sequence[str], nullable: frozenset[str], where: str,
-) -> None:
-    """The jet or event features: one value per row."""
+) -> dict[str, int]:
+    """The jet or event features: one value per row. Returns the counts of colviews.unexpected_missing."""
+    unexpected_missing: dict[str, int] = {}
     for name in names:
-        values, has_value = _checked_values(_column(records, name, where), name in nullable, where, name)
+        values, has_value = _values_and_presence(_column(records, name, where))
         _write_dataset(group, name, values)
         if name in nullable:
             _write_dataset(group, f"{name}_valid", has_value)
+        else:
+            unexpected_missing |= _counted_missing(where, name, has_value)
+    return unexpected_missing
 
 
 def _write_member_list(
     group: h5py.Group, rows: ak.Array, list_name: str, config: MemberListExport, side: str,
-) -> None:
-    """One list: members sorted by decreasing log_pt (NaN last, ties in source order), truncated to max_members.
+) -> dict[str, int]:
+    """One list: members sorted by decreasing log_pt (NaN or null last, ties in source order), truncated to max_members.
 
     rows: the side's rows in file order. Padding is 0, and False for bools. A member's position in the padded row is its
-    rank in the sort.
+    rank in the sort. Returns the counts of colviews.unexpected_missing, over the members kept in the file.
     """
     where = f"{side}/{list_name}"
     members = rows[list_name]
     n_total = ak.to_numpy(ak.num(members)).astype(np.int32)
     row = np.repeat(np.arange(len(n_total), dtype=np.int64), n_total)
     # lexsort is stable, and numpy sorts NaN last, so -log_pt is decreasing pT with ties in source order.
-    order = np.lexsort((-ak.to_numpy(ak.flatten(_column(members, _SORT_FIELD, where))), row))
+    order = np.lexsort((-_float64(ak.flatten(_column(members, _SORT_FIELD, where))), row))
     rank = np.arange(len(row), dtype=np.int64) - (np.cumsum(n_total) - n_total)[row]
     kept = rank < config.max_members
     filled = (row[kept], rank[kept])
@@ -282,28 +296,35 @@ def _write_member_list(
     flat_features |= {
         name: _significance(members, entry, shifted, where) for name, entry in config.significances.items()
     }
+    unexpected_missing: dict[str, int] = {}
     for name, flat in flat_features.items():
-        values, has_value = _checked_values(flat, name in config.nullable, where, name)
+        values, has_value = _values_and_presence(flat)
         _write_dataset(group, name, padded(values))
         if name in config.nullable:
             _write_dataset(group, f"{name}_valid", padded(has_value))
+        else:
+            unexpected_missing |= _counted_missing(where, name, has_value[order][kept])
 
     mask = np.zeros(shape, dtype=bool)
     mask[filled] = True
     _write_dataset(group, "mask", mask)
     _write_dataset(group, "n_total", n_total)
+    return unexpected_missing
 
 
-def _write_side(group: h5py.Group, rows: ak.Array, config: SideExport, side: str) -> None:
-    """All datasets of one side, from its rows in file order."""
+def _write_side(group: h5py.Group, rows: ak.Array, config: SideExport, side: str) -> dict[str, int]:
+    """All datasets of one side, from its rows in file order. Returns its counts of colviews.unexpected_missing."""
     key = group.create_group("key")
     for name in _KEY_FIELDS:
         _write_dataset(key, name, ak.to_numpy(rows[name]))
-    _write_one_per_row(group.create_group("jet"), rows, config.jet, config.nullable, f"{side}/jet")
+    unexpected_missing = _write_one_per_row(group.create_group("jet"), rows, config.jet, config.nullable, f"{side}/jet")
     if config.event:
-        _write_one_per_row(group.create_group("event"), rows.event, config.event, config.nullable, f"{side}/event")
+        unexpected_missing |= _write_one_per_row(
+            group.create_group("event"), rows.event, config.event, config.nullable, f"{side}/event"
+        )
     for name, member_list in config.lists.items():
-        _write_member_list(group.create_group(name), rows, name, member_list, side)
+        unexpected_missing |= _write_member_list(group.create_group(name), rows, name, member_list, side)
+    return unexpected_missing
 
 
 def write_jet_export(
@@ -312,15 +333,24 @@ def write_jet_export(
     """Write the padded file of one seed and return n_paired. Writes to a temporary name and renames (atomic_output).
 
     rows: side -> the jet rows of views.jets.build_jet_view; units are theirs (GeV, mm, rad; `raw` keeps native units).
-    metadata: the provenance keys of docs/DESIGN.md. Raises ValueError, leaving `path` untouched, naming side, list and
-    feature, if a declared field is absent or a NaN or null is in a feature not declared nullable.
+    metadata: the provenance keys of docs/DESIGN.md. A NaN or null is written as the module docstring says. Raises
+    ValueError, leaving `path` untouched, if a key appears on two rows of a side or, naming side, list and feature, if a
+    declared field is absent.
     """
     order, n_paired = _row_order({side: rows[side] for side in config.sides})
+    unexpected_missing: dict[str, int] = {}
     path.parent.mkdir(parents=True, exist_ok=True)
     with atomic_output(path) as temporary, h5py.File(temporary, "w") as file:
         for name, value in sorted(metadata.items()):
             file.attrs[name] = value
         file.attrs["n_paired"] = np.int64(n_paired)
         for side, side_config in config.sides.items():
-            _write_side(file.create_group(side), rows[side][order[side]], side_config, side)
+            unexpected_missing |= _write_side(file.create_group(side), rows[side][order[side]], side_config, side)
+        file.attrs[_UNEXPECTED_MISSING_ATTRIBUTE] = json.dumps(unexpected_missing, sort_keys=True)
     return n_paired
+
+
+def read_unexpected_missing(path: Path) -> dict[str, int]:
+    """The colviews.unexpected_missing counts of a file written by write_jet_export, in the module docstring's form."""
+    with h5py.File(path, "r") as file:
+        return json.loads(file.attrs[_UNEXPECTED_MISSING_ATTRIBUTE])

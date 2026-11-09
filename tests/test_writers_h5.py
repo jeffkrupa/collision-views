@@ -1,5 +1,6 @@
 """The padded h5 export on small synthetic jet rows: no experiment knowledge and no data files."""
 
+import json
 import math
 import time
 from dataclasses import replace
@@ -19,6 +20,7 @@ from colviews.writers.h5 import (
     SideExport,
     Significance,
     load_jet_export_config,
+    read_unexpected_missing,
     write_jet_export,
 )
 
@@ -117,6 +119,18 @@ def _write(tmp_path: Path, rows: dict[str, ak.Array], config: JetExportConfig = 
 def _with_list(member: MemberListExport) -> JetExportConfig:
     side = replace(_SIDE, lists={"member": member})
     return JetExportConfig({"truth": replace(_TRUTH, lists={"member": member}), "reco_a": side, "reco_b": side})
+
+
+def _unexpected_missing(file: h5py.File) -> dict[str, int]:
+    return json.loads(file.attrs["colviews.unexpected_missing"])
+
+
+def _with_nulls(rows: dict[str, ak.Array], field: str, keep: list[list[bool]]) -> dict[str, ak.Array]:
+    """`rows` with the member feature `field` null, on every side, where `keep` is False."""
+    return {
+        side: ak.with_field(array, ak.mask(array["member", field], keep), ["member", field])
+        for side, array in rows.items()
+    }
 
 
 # ---- row order
@@ -249,24 +263,58 @@ def test_nullable_nan_becomes_zero_with_a_false_valid(tmp_path):
         assert group["value_valid"].shape == group["value"].shape
 
 
-def test_nan_in_a_non_nullable_member_feature_raises_naming_side_list_and_feature(tmp_path):
+def test_nan_in_a_non_nullable_member_feature_is_zero_and_counted(tmp_path):
     rows = _three_sides([_row(1, 0, 0, (_member(1.0),))])
     rows["reco_b"] = _rows([_row(1, 0, 0, (_member(1.0, value=NAN),))])
-    path = tmp_path / "out.h5"
-    with pytest.raises(ValueError, match="reco_b/member/value"):
-        write_jet_export(rows, CONFIG, path, {})
-    assert not path.exists()
-    assert list(tmp_path.iterdir()) == []
+    with h5py.File(_write(tmp_path, rows)) as file:
+        group = file["reco_b/member"]
+        assert group["value"][0].tolist() == [0.0, 0.0, 0.0]
+        assert group["mask"][0].tolist() == [True, False, False]
+        assert "value_valid" not in group
+        assert _unexpected_missing(file) == {"reco_b/member/value": 1}
 
 
-def test_nan_in_a_jet_or_event_feature_raises_naming_it(tmp_path):
+def test_null_member_values_are_zero_and_counted(tmp_path):
+    """A null, not a NaN, in a float feature and in an integer one, which cannot hold a NaN."""
+    rows = _three_sides([_row(1, 0, 0, (_member(2.0, charge=-1, value=3.0), _member(1.0)))])
+    rows = _with_nulls(_with_nulls(rows, "charge", [[False, True]]), "value", [[False, True]])
+    with h5py.File(_write(tmp_path, rows)) as file:
+        group = file["reco_a/member"]
+        assert group["charge"][0].tolist() == [0, 1, 0]
+        assert group["charge"].dtype == np.int32
+        assert group["value"][0].tolist() == [0.0, 1.0, 0.0]
+        assert "charge_valid" not in group and "value_valid" not in group
+        assert _unexpected_missing(file) == {
+            f"{side}/member/{name}": 1 for side in CONFIG.sides for name in ("charge", "value")
+        }
+
+
+def test_a_null_log_pt_sorts_last_and_is_counted(tmp_path):
+    members = (_member(1.0, value=1.0), _member(2.0, value=2.0), _member(3.0, value=3.0))
+    rows = _with_nulls(_three_sides([_row(1, 0, 0, members)]), "log_pt", [[True, False, True]])
+    with h5py.File(_write(tmp_path, rows)) as file:
+        assert file["reco_a/member/value"][0].tolist() == [3.0, 1.0, 2.0]
+        assert file["reco_a/member/log_pt"][0].tolist() == [3.0, 1.0, 0.0]
+        assert _unexpected_missing(file) == {f"{side}/member/log_pt": 1 for side in CONFIG.sides}
+
+
+def test_a_missing_value_beyond_max_members_is_not_counted(tmp_path):
+    """The count is of entries in the file, and a member truncated away is not one."""
+    members = (_member(4.0), _member(3.0), _member(2.0), _member(1.0, value=NAN))
+    with h5py.File(_write(tmp_path, _three_sides([_row(1, 0, 0, members)]))) as file:
+        assert file["reco_a/member/n_total"][()].tolist() == [4]
+        assert _unexpected_missing(file) == {}
+
+
+def test_nan_in_a_jet_or_event_feature_is_zero_and_counted(tmp_path):
     rows = _three_sides([_row(1, 0, 0)])
-    rows["reco_a"] = _rows([_row(1, 0, 0, pt=NAN)])
-    with pytest.raises(ValueError, match="reco_a/jet/pt"):
-        _write(tmp_path, rows)
-    rows["reco_a"] = _rows([_row(1, 0, 0, event={"rho": NAN})])
-    with pytest.raises(ValueError, match="reco_a/event/rho"):
-        _write(tmp_path, rows)
+    rows["reco_a"] = _rows([_row(1, 0, 0, pt=NAN, event={"rho": NAN})])
+    with h5py.File(_write(tmp_path, rows)) as file:
+        assert file["reco_a/jet/pt"][()].tolist() == [0.0]
+        assert file["reco_a/event/rho"][()].tolist() == [0.0]
+        assert "pt_valid" not in file["reco_a/jet"]
+        assert "rho_valid" not in file["reco_a/event"]
+        assert _unexpected_missing(file) == {"reco_a/event/rho": 1, "reco_a/jet/pt": 1}
 
 
 def test_nullable_jet_feature_gets_a_valid_array(tmp_path):
@@ -328,11 +376,24 @@ def test_zero_or_negative_variance_gives_nan(tmp_path, bad_variance):
         assert file["reco_a/member/sig_valid"][0].tolist() == [False, True, False]
 
 
-def test_zero_error_in_a_non_nullable_significance_raises(tmp_path):
+def test_zero_error_in_a_non_nullable_significance_is_zero_and_counted(tmp_path):
     entry = Significance("value", error="error")
     rows = _three_sides([_row(1, 0, 0, (_member(1.0, value=1.0, error=0.0),))])
-    with pytest.raises(ValueError, match="truth/member/sig"):
-        _write(tmp_path, rows, _significance_config(entry, False))
+    with h5py.File(_write(tmp_path, rows, _significance_config(entry, False))) as file:
+        assert file["truth/member/sig"][0].tolist() == [0.0, 0.0, 0.0]
+        assert "sig_valid" not in file["truth/member"]
+        assert _unexpected_missing(file) == {f"{side}/member/sig": 1 for side in CONFIG.sides}
+
+
+def test_a_null_integer_input_of_a_significance_is_zero_and_counted(tmp_path):
+    """An integer column has no NaN, so its null must not reach the division as the fill value under the mask."""
+    members = (_member(2.0, charge=2, value=4.0), _member(1.0, charge=2, value=4.0))
+    rows = _with_nulls(_three_sides([_row(1, 0, 0, members)]), "charge", [[False, True]])
+    significances = {"sig": Significance("value", error="charge")}
+    config = _with_list(replace(_MEMBER, features=("log_pt",), significances=significances))
+    with h5py.File(_write(tmp_path, rows, config)) as file:
+        assert file["truth/member/sig"][0].tolist() == [0.0, 2.0, 0.0]
+        assert _unexpected_missing(file) == {f"{side}/member/sig": 1 for side in CONFIG.sides}
 
 
 # ---- shifted features
@@ -397,10 +458,12 @@ def test_nan_in_any_input_propagates_to_shifted_and_its_significance(tmp_path, m
         assert group["moved_valid"][0].tolist()[1] is (not math.isnan(rho))
 
 
-def test_nan_in_a_non_nullable_shifted_raises_naming_side_list_and_feature(tmp_path):
+def test_nan_in_a_non_nullable_shifted_is_zero_and_counted(tmp_path):
     rows = _three_sides([_row(1, 0, 0, (_member(1.0),), event={"rho": NAN})])
-    with pytest.raises(ValueError, match="truth/member/moved"):
-        _write(tmp_path, rows, _shift_config())
+    with h5py.File(_write(tmp_path, rows, _shift_config())) as file:
+        assert file["truth/member/moved"][0].tolist() == [0.0, 0.0, 0.0]
+        assert "moved_valid" not in file["truth/member"]
+        assert _unexpected_missing(file) == {f"{side}/member/moved": 1 for side in CONFIG.sides}
 
 
 def test_a_null_event_record_is_no_value_in_shifted(tmp_path):
@@ -463,12 +526,14 @@ def test_null_record_in_a_nullable_feature_is_zero_and_not_valid(tmp_path):
         assert file["reco_a/jet/btagging_score"].dtype == np.float32
 
 
-def test_null_record_in_a_non_nullable_feature_raises(tmp_path):
+def test_null_record_in_a_non_nullable_feature_is_zero_and_counted_under_the_name_in_the_file(tmp_path):
     config = JetExportConfig({**CONFIG.sides, "reco_a": replace(_SIDE, jet=("pt", "btagging.score"))})
     rows = _three_sides([_row(1, 0, 0)])
     rows["reco_a"] = _rows([_row(1, 0, 0, btagging=None)])
-    with pytest.raises(ValueError, match="reco_a/jet/btagging.score"):
-        _write(tmp_path, rows, config)
+    with h5py.File(_write(tmp_path, rows, config)) as file:
+        assert file["reco_a/jet/btagging_score"][()].tolist() == [0.0]
+        assert "btagging_score_valid" not in file["reco_a/jet"]
+        assert _unexpected_missing(file) == {"reco_a/jet/btagging_score": 1}
 
 
 # ---- empty side
@@ -528,7 +593,12 @@ def test_root_attributes_are_the_metadata_and_n_paired(tmp_path):
     path = tmp_path / "out.h5"
     write_jet_export(_three_sides([_row(1, 0, 0)]), CONFIG, path, {"colviews.seed": "7", "colviews.production": "prod"})
     with h5py.File(path) as file:
-        assert dict(file.attrs) == {"colviews.seed": "7", "colviews.production": "prod", "n_paired": 1}
+        assert dict(file.attrs) == {
+            "colviews.seed": "7",
+            "colviews.production": "prod",
+            "colviews.unexpected_missing": "{}",
+            "n_paired": 1,
+        }
         assert file.attrs["n_paired"].dtype == np.int64
 
 
@@ -550,14 +620,54 @@ def test_two_writes_are_byte_identical_across_a_clock_tick(tmp_path):
 
 
 def test_a_failed_write_keeps_the_existing_file(tmp_path):
-    path = _write(tmp_path, _three_sides([_row(1, 0, 0)]))
+    rows = _three_sides([_row(1, 0, 0, (_member(1.0),))])
+    path = _write(tmp_path, rows)
     before = path.read_bytes()
-    rows = _three_sides([_row(1, 0, 0)])
-    rows["reco_a"] = _rows([_row(1, 0, 0, pt=NAN)])
-    with pytest.raises(ValueError):
-        write_jet_export(rows, CONFIG, path, {})
+    with pytest.raises(ValueError, match="not_a_field"):
+        write_jet_export(rows, _with_list(replace(_MEMBER, features=("log_pt", "not_a_field"))), path, {})
     assert path.read_bytes() == before
     assert [entry.name for entry in tmp_path.iterdir()] == [path.name]
+
+
+# ---- colviews.unexpected_missing
+
+
+def _rows_with_missing_values() -> dict[str, ak.Array]:
+    return {
+        "truth": _rows([_row(1, 0, 0, (_member(1.0, value=NAN),))]),
+        "reco_a": _rows([_row(1, 0, 0, pt=NAN, event={"rho": NAN})]),
+        "reco_b": _rows([_row(1, 0, 0, (_member(1.0, value=NAN), _member(0.5, value=NAN)))]),
+    }
+
+
+def test_unexpected_missing_is_an_empty_object_when_nothing_is_missing(tmp_path):
+    with h5py.File(_write(tmp_path, _three_sides([_row(1, 0, 0, (_member(1.0),))]))) as file:
+        assert file.attrs["colviews.unexpected_missing"] == "{}"
+
+
+def test_unexpected_missing_is_read_back_by_its_reader(tmp_path):
+    path = _write(tmp_path, _rows_with_missing_values())
+    assert read_unexpected_missing(path) == {
+        "reco_a/event/rho": 1,
+        "reco_a/jet/pt": 1,
+        "reco_b/member/value": 2,
+        "truth/member/value": 1,
+    }
+
+
+def test_unexpected_missing_keys_are_sorted(tmp_path):
+    """Written in the order of the sides and blocks, truth first and jet before event, which is not sorted."""
+    with h5py.File(_write(tmp_path, _rows_with_missing_values())) as file:
+        keys = list(_unexpected_missing(file))
+    assert keys == sorted(keys)
+    assert keys[0] == "reco_a/event/rho"
+
+
+def test_two_writes_with_missing_values_are_byte_identical(tmp_path):
+    rows = _rows_with_missing_values()
+    first = _write(tmp_path, rows, name="first.h5").read_bytes()
+    time.sleep(1.1)  # so that a timestamp in the file would differ
+    assert _write(tmp_path, rows, name="second.h5").read_bytes() == first
 
 
 # ---- the configuration
