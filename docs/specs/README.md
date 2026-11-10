@@ -31,6 +31,14 @@ cd <worktree> && mkdir -p /pscratch/sd/j/jkrupa/collision-views/tmp/<task id> &&
   `gen/events.hepmc3.gz`, `PROVENANCE`.
 - Temporary files go in `/pscratch/sd/j/jkrupa/collision-views/tmp/<task id>/`, not in the repo or `/tmp`.
 
+**At CERN (lxplus)**, the environment is LCG_110 with the overlay of `batch/htcondor/` (`docs/DESIGN.md`, D15, D29), and the test data is the same seed on EOS:
+
+```
+cd ~/collision-views && export COLVIEWS_OVERLAY=$PWD/batch/htcondor/overlay && source batch/htcondor/env.sh && mkdir -p /tmp/$USER/colviews-tests && TMPDIR=/tmp/$USER/colviews-tests COLVIEWS_TESTDATA=/eos/project/o/open-collider-sim/run2/prod100k_v1/ttbar_13TeV/seed1001341 python3 -m pytest -q -p no:cacheprovider
+```
+
+Build the overlay once with `batch/htcondor/make_overlay.sh batch/htcondor/overlay`. Temporary files go on local disk, never on EOS.
+
 ## Code standards
 
 - **Understandable.** A physicist new to the repo should follow any module in one read. Use names from the experiments'

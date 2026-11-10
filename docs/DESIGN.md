@@ -31,6 +31,9 @@ src/colviews/
 
 Experiment-specific names and units live only in `schemas/` and in the `sources/` module of that experiment.
 
+`batch/htcondor/` (outside the package) runs the CLI on HTCondor at CERN (T17, D29): `env.sh`, `make_overlay.sh`, `make_jobs.py`, `submit.sh`,
+`colviews.sub`, `launch.sh`, `job.sh`, `finish.sh`, `check_versions.py`, `check_submitted.py`. Its `README.md` is the operator's guide.
+
 ## What a reader emits
 
 ```python
@@ -130,6 +133,7 @@ A shallow-copy field becomes the column `<prefix>_<field>` on the collection, he
 <out>/<sample>/views/jets/<side>/seed<N>.parquet       side: truth or a reco source name
 <out>/<sample>/export/jets/seed<N>.h5                  padded arrays; the first n_paired rows of every side are the triplets
 <out>/<sample>/failed/<stage>/seed<N>.txt              a seed left out; stage: convert, build_truth, build_events, build_jets, export_jets
+<out>/_batch/submission-<ClusterId>.txt               one HTCondor submission: colviews commit, command, job list (T17)
 ```
 
 Every Parquet file carries in its key-value metadata: `colviews.production` (e.g. `prod100k_v1`),
@@ -152,5 +156,10 @@ A record's first line is `<ExceptionType>: <message>`, and the traceback follows
 | the five stages | no seed failed | finished, some seeds left out | nothing to do, or every seed attempted failed |
 | `pair` | every key paired, or only seeds with no rows at all were left out | every missing key belongs to a seed with a `convert` record | nothing paired, a duplicated key, or a missing key with no record |
 | `validate` | no problem and no record | no problem, but a seed has a record | any problem |
+| `job.sh` (batch) | every stage 0 | worst stage 3 | a stage other than `pair` ended the chain, or `pair` found a key it cannot pair; plus 100 when delivery failed |
+| `finish.sh` (batch) | as `validate` | as `validate` | as `validate`, or a submitted seed left neither a manifest row nor a `convert` record, or no submission lists the sample |
+
+A batch job works in its scratch on one chunk of seeds and delivers only per-seed files and records, each through a temporary name and a rename. It replaces the `<out>` records of its seeds only for the stages it ran. The sample's `manifest.parquet` and `pairing_report.json` come from `finish.sh`.
+Each job runs the code of the commit it was submitted at: `submit.sh` ships `code-<commit>.tar.gz`, `launch.sh` runs that tarball's `job.sh`, and the job logs the commit. The outputs themselves record only `colviews.version`.
 
 `validate --view events` (the default) checks the event views. `--view jets` checks that every seed with paired rows has its jet-view file for each side and its h5 file, and totals `colviews.unexpected_missing` and `colviews.absent_collections`. A record excuses the missing outputs of its seed and nothing else. `colviews.absent_collections` is required on source and view files, not on `truth/` or the manifest.

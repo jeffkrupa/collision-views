@@ -52,8 +52,8 @@ The run happens at CERN on HTCondor, reading EOS in place (D29); T18 is done by 
 | T14 | 0 | Reader: a collection absent from a file reads as empty and is recorded | – | merged (a6f3f72) |
 | T15 | 0 | Export: a missing value never stops it; negative-energy members flagged; truth list 120 | – | merged (8066d37) |
 | T16 | 1 | A seed that fails is skipped and listed across the CLI; sample configs for the other six processes | T14, T15 | merged (cd8c1ad) |
-| T17 | 2 | Batch submission on HTCondor at CERN, reading EOS in place | T16 | implementing |
-| T18 | 3 | Run on lxplus, validate, size and runtime table (handoff) | T17 | – |
+| T17 | 2 | Batch submission on HTCondor at CERN, reading EOS in place | T16 | merged (07b6090) |
+| T18 | 3 | Run on lxplus, validate, size and runtime table (handoff) | T17 | handed off to an lxplus session |
 
 ## Moved out of M1 on purpose
 
