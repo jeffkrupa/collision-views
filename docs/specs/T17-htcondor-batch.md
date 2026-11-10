@@ -11,9 +11,12 @@ also runs `condor_submit -dry-run`. Anything that can only be checked there goes
 
 These come from `multidetector-dataset/condor/submit.sub` and `condor/probe/probe.sub`, read-only reference; they were used for that repo's lxplus jobs.
 
-- Submit through the EosSubmit schedds (`module load lxbatch/eossubmit`), with no AFS paths anywhere. The executable, inputs and logs live on EOS.
-  EosSubmit requires one log file per cluster, so no `$(ProcId)` in the `log` name.
-- `MY.SendCredential = True`, so that the job has the Kerberos credential that EOS FUSE needs on the node. `requirements = (OpSysAndVer =?= "AlmaLinux9")`.
+- The operator clones into `~/collision-views` on lxplus, which is the AFS home, and submits from there through the default schedds, not EosSubmit (lead,
+  2026-11-10). `colviews.sub` must not depend on where the repository sits. The executable, the shipped tarballs and the logs are relative to the submit
+  directory or set by variables, with defaults inside the clone. Logs default to `batch/htcondor/logs/`, gitignored. Keep one log file per cluster, with no
+  `$(ProcId)` in the `log` name.
+- `MY.SendCredential = True`, so that the job has the Kerberos credential it needs to write to EOS through FUSE on the node. `requirements = (OpSysAndVer =?= "AlmaLinux9")`.
+- `<out>` is an absolute path argument, on EOS for the run. No path in the scripts may assume AFS or EOS.
 - Ship the code with the job (`transfer_input_files`), and have the job copy its results to EOS itself (`transfer_output_files = ""`).
 - `+JobFlavour`: `espresso` 20 min, `microcentury` 1 h, `longlunch` 2 h, `workday` 8 h.
 
