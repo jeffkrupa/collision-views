@@ -76,11 +76,11 @@ Seeds per card: NERSC block, commit `5823182`; S3DF block, commit `e7b355d`.
      `<out>`, on ttbar seeds 1000600 and 1000100 and on zmumu seed 1020400:
      ```
      P=/eos/project/o/open-collider-sim/run2/prod100k_v1; X=/tmp/$USER/colviews-xsite
-     batch/htcondor/job.sh prod100k_v1_ttbar_13TeV $P/ttbar_13TeV $X 1000600,1000100
+     batch/htcondor/job.sh prod100k_v1_ttbar_13TeV $P/ttbar_13TeV $X 1000600,1000100,1001341
      batch/htcondor/job.sh prod100k_v1_zmumu_13TeV $P/zmumu_13TeV $X 1020400
      sha256sum $X/*/export/jets/*.h5
      ```
-     The test seed's file is made by the suite's export test; check it with the CLI, as `job.sh` does, on seed 1001341.
+     Both should exit 0. On Perlmutter, `job.sh` at this commit gives the test seed's checksum below.
    - Compare the `sha256sum` of each `export/jets/seed<N>.h5` with the files made on Perlmutter:
 
      | File | sha256 | Bytes |
