@@ -34,8 +34,8 @@ if [ -f "${code_tarballs[0]}" ]; then
   here="$scratch/code/batch/htcondor"
   # HTCondor copies the executable from the clone when the job starts, and the clone may have moved on since the
   # submission: the submitted commit's own job.sh runs instead. Everything above this line must therefore stay the
-  # same in every commit.
-  if ! cmp -s "$self" "$here/job.sh"; then
+  # same in every commit. Compared in bash, as a minimal EL9 image has no cmp; the shipped job.sh is never re-run.
+  if [ "$self" != "$here/job.sh" ] && [ "$(< "$self")" != "$(< "$here/job.sh")" ]; then
     exec "$here/job.sh" "$@"
   fi
 fi

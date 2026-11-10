@@ -49,15 +49,16 @@ def _files(directory: Path) -> set[str]:
 
 
 def _run(
-    command: list[str], root: Path, cwd: Path | None = None, **environment: str
+    command: list[str], root: Path, cwd: Path | None = None, timeout: float = 600, **environment: str
 ) -> subprocess.CompletedProcess[str]:
     """Run a script with this interpreter as COLVIEWS_PYTHON (the venv, or the LCG view with its PYTHONPATH), its
-    scratch under root/scratch, and nothing from HTCondor unless `environment` sets it."""
+    scratch under root/scratch, and nothing from HTCondor unless `environment` sets it. Raises TimeoutExpired after
+    `timeout` seconds."""
     scratch = root / "scratch"
     scratch.mkdir(parents=True, exist_ok=True)
     inherited = {key: value for key, value in os.environ.items() if key not in ("_CONDOR_SCRATCH_DIR", "CDPATH")}
     full = {**inherited, "COLVIEWS_PYTHON": sys.executable, "TMPDIR": str(scratch), **environment}
-    return subprocess.run(command, env=full, cwd=cwd, capture_output=True, text=True, check=False)
+    return subprocess.run(command, env=full, cwd=cwd, capture_output=True, text=True, check=False, timeout=timeout)
 
 
 def _with_pythonpath(directory: Path) -> str:
@@ -425,15 +426,21 @@ def _code_tarball(directory: Path, change_job_sh: str = "") -> tuple[str, Path]:
 
 def test_the_job_runs_the_shipped_job_sh_and_logs_the_shipped_commit(testdata, tmp_path):
     """HTCondor's copy of job.sh comes from the clone at the job's start, which may have moved on since the submission;
-    here it is this repository's, and the submitted commit's job.sh prints one more line."""
+    here it is this repository's, and the submitted commit's job.sh prints one more line. The minimal EL9 image has
+    no cmp, which once made the job re-run itself without end; a cmp that fails stands for it."""
     condor_scratch = tmp_path / "condor_scratch"
     condor_scratch.mkdir()
     commit, _ = _code_tarball(condor_scratch, 'echo "[job] this is the shipped job.sh"\n')
     shutil.copy(BATCH / "job.sh", condor_scratch / "condor_exec.exe")
     _link_seed(tmp_path / "input" / f"seed{BAD_SEED}", testdata, left_out=("PROVENANCE",))
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "cmp").write_text("#!/bin/bash\nexit 127\n", encoding="utf-8")
+    (tools / "cmp").chmod(0o755)
     command = [str(condor_scratch / "condor_exec.exe"), SAMPLE_NAME, str(tmp_path / "input"), str(tmp_path / "out")]
+    environment = {"_CONDOR_SCRATCH_DIR": str(condor_scratch), "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
 
-    result = _run([*command, str(BAD_SEED)], tmp_path, cwd=condor_scratch, _CONDOR_SCRATCH_DIR=str(condor_scratch))
+    result = _run([*command, str(BAD_SEED)], tmp_path, cwd=condor_scratch, timeout=120, **environment)
 
     assert result.returncode == 1, result.stderr  # the one seed fails at `convert`
     assert "[job] this is the shipped job.sh" in result.stdout.splitlines()
