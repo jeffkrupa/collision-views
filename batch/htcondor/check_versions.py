@@ -1,9 +1,10 @@
 """The version check of env.sh: every dependency pinned in pyproject.toml must import at its pinned version, so that
-the outputs of the batch run are made with exactly the versions tested.
+the outputs of the batch run are made with exactly the versions tested, and pyarrow must have the codec colviews
+writes Parquet with.
 
-Prints one line to stderr per pin that fails, naming the package, the version found and the pin, and exits 1 if any
-does. With --pins-to-install it prints only those pins instead, as `<name>==<version>` on stdout, and exits 0: these
-are what make_overlay.sh installs.
+Prints one line to stderr per pin that fails, naming the package, the version found and the pin, or the missing codec,
+and exits 1 if any does. With --pins-to-install it prints only those pins instead, as `<name>==<version>` on stdout,
+and exits 0: these are what make_overlay.sh installs.
 """
 
 import argparse
@@ -14,6 +15,9 @@ from importlib import metadata
 from pathlib import Path
 
 PYPROJECT = Path(__file__).resolve().parents[2] / "pyproject.toml"
+# Every Parquet file of colviews is written with zstd (writers/parquet.py, pairing.py). LCG_110's pyarrow is the pinned
+# 24.0.0 built without it (docs/DECISIONS.md, D15), which its version does not show.
+PARQUET_CODEC = "zstd"
 
 
 def pinned_versions() -> dict[str, str]:
@@ -46,7 +50,7 @@ def version_problem(name: str, pin: str) -> str | None:
 
     The distribution found first on sys.path must have version `pin`, and each of its public top-level packages must
     import, with a __version__, where it has one, equal to `pin`. The second test catches a package that shadows the
-    distribution's own, which its metadata does not show.
+    distribution's own, which its metadata does not show. pyarrow must also have PARQUET_CODEC.
     """
     try:
         distribution = metadata.distribution(name)
@@ -65,6 +69,8 @@ def version_problem(name: str, pin: str) -> str | None:
         version = getattr(module, "__version__", pin)
         if version != pin:
             return f"{name}: found {version} (`import {package}` loads {module.__file__}), pinned {pin}"
+    if name == "pyarrow" and not importlib.import_module("pyarrow").Codec.is_available(PARQUET_CODEC):
+        return f"pyarrow: found {pin}, but without the {PARQUET_CODEC} codec that colviews writes Parquet with"
     return None
 
 

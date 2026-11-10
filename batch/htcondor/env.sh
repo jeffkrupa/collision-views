@@ -23,7 +23,8 @@ else
     *) source "$_colviews_view" || return 1 ;;
   esac
   export PYTHONPATH="$_colviews_repo/src:$COLVIEWS_OVERLAY:$PYTHONPATH"
-  # the wheels' own libraries first, or LCG's libfastjetplugins and libarrow are loaded instead (D23, D15)
+  # the wheels' own libraries ahead of the view's, fastjet's (D23) and then pyarrow's (D15), or LCG's
+  # libfastjetplugins and libarrow are loaded instead
   export LD_LIBRARY_PATH="$COLVIEWS_OVERLAY/fastjet/lib64:$COLVIEWS_OVERLAY/pyarrow:$LD_LIBRARY_PATH"
 fi
 

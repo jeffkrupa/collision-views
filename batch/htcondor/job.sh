@@ -33,7 +33,8 @@ source "$here/env.sh"
 
 work="$scratch/out"
 worst=0
-ended=""  # the stage whose status ended the chain
+completed=()  # the stages that finished, with status 0 or 3
+ended=""      # the stage whose status ended the chain
 run_stage() {  # <stage> <colviews arguments...>: one stage, unless an earlier one ended the chain
   local stage="$1" start="$SECONDS" status=0
   shift
@@ -44,8 +45,8 @@ run_stage() {  # <stage> <colviews arguments...>: one stage, unless an earlier o
   colviews "$@" --out "$work" || status=$?
   echo "[job] stage=$stage status=$status seconds=$((SECONDS - start))"
   case "$status" in
-    0) ;;
-    3) worst=3 ;;  # finished with seeds left out: the chain goes on
+    0) completed+=("$stage") ;;
+    3) completed+=("$stage"); worst=3 ;;  # finished with seeds left out: the chain goes on
     *) worst=1; ended="$stage" ;;
   esac
 }
@@ -55,13 +56,18 @@ run_stage build_truth build truth "$sample"
 run_stage build_jets build jets "$sample"
 run_stage export_jets export jets "$sample"
 
-# The chunk's per-seed files are those below a subdirectory of the sample's. The manifest and pairing report at its
-# top cover only this chunk; finish.sh makes the sample's. Returns non-zero at the first step that fails.
+# The chunk's per-seed files are those below a subdirectory of the sample's, its records included. The manifest and
+# pairing report at its top cover only this chunk; finish.sh makes the sample's. Returns non-zero at the first step
+# that fails.
 deliver() {
-  local from="$work/$sample" to="$out/$sample" seed file target temporary n=0
-  # a seed of this chunk that now succeeds must no longer be listed; its records from this run are copied below
-  for seed in "${seeds[@]}"; do
-    rm -f "$to"/failed/*/"seed$seed.txt" || return 1
+  local from="$work/$sample" to="$out/$sample" stage seed file target temporary n=0
+  # A stage that finished here has just retried the chunk's seeds, so their records of it in <out> are replaced by
+  # this run's, copied below. A stage that was skipped or ended the chain leaves <out>'s records alone: a job that
+  # fails before or in `convert` removes nothing.
+  for stage in "${completed[@]}"; do
+    for seed in "${seeds[@]}"; do
+      rm -f "$to/failed/$stage/seed$seed.txt" || return 1
+    done
   done
   [ -d "$from" ] || return 0
   while IFS= read -r -d '' file; do

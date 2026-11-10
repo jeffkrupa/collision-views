@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -89,14 +90,46 @@ class _JobRun:
     sample: Path
 
 
-def _job(root: Path, out: Path, seeds: list[int]) -> _JobRun:
+def _job(root: Path, out: Path, seeds: list[int], **environment: str) -> _JobRun:
     """job.sh on `seeds` of the input base root/input, delivering to `out`."""
     command = [str(BATCH / "job.sh"), SAMPLE_NAME, str(root / "input"), str(out), ",".join(map(str, seeds))]
-    return _JobRun(_run(command, root), out / SAMPLE_NAME)
+    return _JobRun(_run(command, root, **environment), out / SAMPLE_NAME)
 
 
 def _finish(root: Path, out: Path) -> subprocess.CompletedProcess[str]:
     return _run([str(BATCH / "finish.sh"), SAMPLE_NAME, str(out)], root)
+
+
+def _pin(name: str) -> str:
+    """The version pinned for distribution `name` in pyproject.toml."""
+    requirements = tomllib.loads((REPOSITORY / "pyproject.toml").read_text(encoding="utf-8"))["project"]["dependencies"]
+    return next(entry.partition("==")[2] for entry in requirements if entry.partition("==")[0] == name)
+
+
+def _stub_package(directory: Path, name: str, body: str, version: str | None = None) -> None:
+    """A package `name` in `directory` whose __init__.py is `body`; with `version`, also its distribution metadata."""
+    (directory / name).mkdir(parents=True)
+    (directory / name / "__init__.py").write_text(body, encoding="utf-8")
+    if version is not None:
+        info = directory / f"{name}-{version}.dist-info"
+        info.mkdir()
+        (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n", encoding="utf-8")
+        (info / "RECORD").write_text(f"{name}/__init__.py,,\n", encoding="utf-8")
+
+
+def _submission_record(commit: str, repository: Path, arguments: str, jobs: Path, job_list: str) -> str:
+    """The text of <out>/_batch/submission-<ClusterId>.txt, as submit.sh writes it."""
+    command = f"command, in {repository}: condor_submit {arguments}"
+    return f"colviews commit: {commit}\n{command}\njob list, {jobs}:\n{job_list}"
+
+
+def _write_submission(out: Path, cluster: int, seeds: list[int]) -> None:
+    """A submission record of one chunk per seed of the sample, then one chunk of another sample's seed."""
+    job_list = "".join(f"{SAMPLE_NAME} /input {seed}\n" for seed in seeds)
+    job_list += f"prod100k_v1_zee_13TeV /zee {OUTSIDE_SEED}\n"
+    path = out / "_batch" / f"submission-{cluster}.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(_submission_record("0" * 40, REPOSITORY, "...", path.with_name("jobs.txt"), job_list), "utf-8")
 
 
 # ---- make_jobs.py
@@ -230,25 +263,52 @@ def test_a_rerun_after_the_repair_exits_0_and_removes_the_delivered_record(repai
     assert not list(repaired_run.sample.rglob("*.tmp"))
 
 
-def test_a_successful_run_removes_a_stale_record_of_its_seed_and_keeps_a_record_of_another(repaired_run):
+def test_a_stage_that_finished_removes_its_stale_record_of_a_chunk_seed_and_keeps_another_seeds(repaired_run):
     assert not record_path(repaired_run.sample, "build_jets", GOOD_SEED).exists()
     assert _first_line(record_path(repaired_run.sample, "convert", OUTSIDE_SEED)) == "ValueError: from an earlier run"
 
 
-def test_a_chunk_whose_every_seed_fails_exits_1_skips_the_later_stages_and_delivers_the_records(
-    testdata, tmp_path
-):
-    seeds = [BAD_SEED, BAD_SEED + 1]
-    for seed in seeds:
-        _link_seed(tmp_path / "input" / f"seed{seed}", testdata, left_out=("PROVENANCE",))
+@pytest.fixture(scope="module")
+def failed_run(testdata: Path, tmp_path_factory: pytest.TempPathFactory) -> _JobRun:
+    """job.sh on a chunk whose every seed lacks its PROVENANCE, into an <out> holding a record of one of them for
+    `build_jets`, a stage the job never reaches."""
+    root = tmp_path_factory.mktemp("failed_run")
+    for seed in (BAD_SEED, BAD_SEED + 1):
+        _link_seed(root / "input" / f"seed{seed}", testdata, left_out=("PROVENANCE",))
+    _write_record(root / "out" / SAMPLE_NAME, "build_jets", BAD_SEED)
+    return _job(root, root / "out", [BAD_SEED, BAD_SEED + 1])
 
-    run = _job(tmp_path, tmp_path / "out", seeds)
 
-    assert run.result.returncode == 1, run.result.stderr
-    assert re.search(r"^\[job\] stage=convert status=1 seconds=\d+$", run.result.stdout, re.MULTILINE)
+def test_a_chunk_whose_every_seed_fails_exits_1_skips_the_later_stages_and_delivers_the_records(failed_run):
+    assert failed_run.result.returncode == 1, failed_run.result.stderr
+    assert re.search(r"^\[job\] stage=convert status=1 seconds=\d+$", failed_run.result.stdout, re.MULTILINE)
     for stage in STAGES[1:]:
-        assert f"[job] stage={stage} skipped after convert" in run.result.stdout
-    assert _files(run.sample) == {f"failed/convert/seed{seed}.txt" for seed in seeds}
+        assert f"[job] stage={stage} skipped after convert" in failed_run.result.stdout
+    delivered = {f"failed/convert/seed{seed}.txt" for seed in (BAD_SEED, BAD_SEED + 1)}
+    assert _files(failed_run.sample) == delivered | {f"failed/build_jets/seed{BAD_SEED}.txt"}
+    for record in delivered:
+        assert _first_line(failed_run.sample / record).endswith("PROVENANCE: provenance file is absent")
+
+
+def test_a_stage_that_did_not_run_leaves_the_records_of_it_alone(failed_run):
+    record = record_path(failed_run.sample, "build_jets", BAD_SEED)
+    assert _first_line(record) == "ValueError: from an earlier run"
+
+
+def test_a_job_that_fails_before_convert_removes_and_delivers_nothing(testdata, tmp_path):
+    _link_seed(tmp_path / "input" / f"seed{GOOD_SEED}", testdata)
+    sample = tmp_path / "out" / SAMPLE_NAME
+    records = [_write_record(sample, stage, GOOD_SEED) for stage in ("convert", "build_jets")]
+    # env.sh's check fails on an h5py at a wrong version, so the job stops before its first stage
+    _stub_package(tmp_path / "stub", "h5py", '__version__ = "0.0.1"\n')
+
+    run = _job(tmp_path, tmp_path / "out", [GOOD_SEED], PYTHONPATH=_with_pythonpath(tmp_path / "stub"))
+
+    assert run.result.returncode == 1
+    assert "env.sh: h5py: found 0.0.1" in run.result.stderr
+    assert "stage=" not in run.result.stdout
+    assert _files(sample) == {record.relative_to(sample).as_posix() for record in records}
+    assert all(_first_line(record) == "ValueError: from an earlier run" for record in records)
 
 
 def test_a_delivery_into_an_unwritable_out_adds_100_to_the_status(testdata, tmp_path):
@@ -289,11 +349,14 @@ def two_chunks_out(good_run: _JobRun, testdata: Path, tmp_path_factory: pytest.T
 def test_finish_after_two_chunks_makes_a_manifest_of_both_and_validates_with_status_0(two_chunks_out, tmp_path):
     out = tmp_path / "out"
     shutil.copytree(two_chunks_out, out)
+    _write_submission(out, 1, [GOOD_SEED])
+    _write_submission(out, 2, [SECOND_SEED])
 
     result = _finish(tmp_path, out)
 
     assert result.returncode == 0, result.stderr
     assert "[finish] pair status=0" in result.stdout
+    assert f"[finish] 2 seeds submitted for {SAMPLE_NAME}" in result.stdout
     manifest = pq.read_table(out / SAMPLE_NAME / "manifest.parquet", columns=["seed", "paired"]).to_pylist()
     assert len(manifest) == 200 and all(row["paired"] for row in manifest)
     assert sorted({row["seed"] for row in manifest}) == [GOOD_SEED, SECOND_SEED]
@@ -304,6 +367,7 @@ def test_finish_exits_3_when_a_chunk_had_a_bad_seed(two_chunks_out, testdata, tm
     shutil.copytree(two_chunks_out, out)
     _link_seed(tmp_path / "input" / f"seed{BAD_SEED}", testdata, left_out=("PROVENANCE",))
     assert _job(tmp_path, out, [BAD_SEED]).result.returncode == 1
+    _write_submission(out, 1, [GOOD_SEED, SECOND_SEED, BAD_SEED])  # BAD_SEED has no row, but its convert record
 
     result = _finish(tmp_path, out)
 
@@ -312,30 +376,53 @@ def test_finish_exits_3_when_a_chunk_had_a_bad_seed(two_chunks_out, testdata, tm
     assert f"{SAMPLE_NAME}: valid, with seeds left out" in result.stderr
 
 
+def test_finish_exits_1_naming_submitted_seeds_that_left_no_trace(two_chunks_out, tmp_path):
+    out = tmp_path / "out"
+    shutil.copytree(two_chunks_out, out)
+    untraced = list(range(2000001, 2000022))  # 21 seeds whose jobs delivered nothing
+    _write_submission(out, 1, [GOOD_SEED])
+    _write_submission(out, 2, [SECOND_SEED, *untraced])
+
+    result = _finish(tmp_path, out)
+
+    assert result.returncode == 1
+    assert "[finish] validate status=0" in result.stdout  # the sample is valid as far as its outputs show
+    shown = ", ".join(map(str, untraced[:20]))
+    expected = f"[finish] 21 submitted seeds have no manifest row and no convert record: {shown} (first 20 of 21)"
+    assert expected in result.stderr.splitlines()
+
+
 # ---- env.sh
 
 
-def _stub_package(directory: Path, version: str, with_metadata: bool) -> None:
-    """An h5py package at `version` in `directory`, with its distribution metadata or as a package alone."""
-    (directory / "h5py").mkdir(parents=True)
-    (directory / "h5py" / "__init__.py").write_text(f'__version__ = "{version}"\n', encoding="utf-8")
-    if with_metadata:
-        info = directory / f"h5py-{version}.dist-info"
-        info.mkdir()
-        (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: h5py\nVersion: {version}\n", encoding="utf-8")
-        (info / "RECORD").write_text("h5py/__init__.py,,\n", encoding="utf-8")
+def _source_env_sh(tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    """Source env.sh with tmp_path/stub in front of PYTHONPATH."""
+    command = ["bash", "-c", f'source "{BATCH / "env.sh"}"']
+    return _run(command, tmp_path, PYTHONPATH=_with_pythonpath(tmp_path / "stub"))
 
 
 @pytest.mark.parametrize("with_metadata", [True, False], ids=["distribution", "package_alone"])
 def test_env_sh_fails_naming_a_package_at_a_wrong_version_on_pythonpath(tmp_path, with_metadata):
-    _stub_package(tmp_path / "stub", "0.0.1", with_metadata)
+    _stub_package(tmp_path / "stub", "h5py", '__version__ = "0.0.1"\n', "0.0.1" if with_metadata else None)
 
-    result = _run(["bash", "-c", f'source "{BATCH / "env.sh"}"'], tmp_path, PYTHONPATH=_with_pythonpath(tmp_path / "stub"))
+    result = _source_env_sh(tmp_path)
 
     assert result.returncode == 1
     problems = [line for line in result.stderr.splitlines() if line.startswith("env.sh: h5py: found 0.0.1")]
-    assert len(problems) == 1 and problems[0].endswith("pinned 3.13.0"), result.stderr
+    assert len(problems) == 1 and problems[0].endswith(f"pinned {_pin('h5py')}"), result.stderr
     assert "1 of 12 pinned packages fail" in result.stderr
+
+
+def test_env_sh_fails_naming_a_pyarrow_at_its_pin_without_zstd(tmp_path):
+    """As LCG_110's pyarrow 24.0.0, which was built without the codec (docs/DECISIONS.md, D15)."""
+    without_zstd = "class Codec:\n    @staticmethod\n    def is_available(name):\n        return name != 'zstd'\n"
+    _stub_package(tmp_path / "stub", "pyarrow", f'__version__ = "{_pin("pyarrow")}"\n{without_zstd}')
+
+    result = _source_env_sh(tmp_path)
+
+    assert result.returncode == 1
+    expected = f"env.sh: pyarrow: found {_pin('pyarrow')}, but without the zstd codec that colviews writes Parquet with"
+    assert expected in result.stderr.splitlines(), result.stderr
 
 
 # ---- submit.sh
@@ -431,9 +518,5 @@ def test_submit_packs_head_submits_from_the_clone_and_writes_the_record(clone, c
     arguments = f"{paths} batch/htcondor/colviews.sub"
     assert (condor_submit / "calls.txt").read_text(encoding="utf-8") == f"{clone} {arguments}\n"
     record = (tmp_path / "out" / "_batch" / "submission-4242.txt").read_text(encoding="utf-8")
-    assert record == (
-        f"colviews commit: {head}\n"
-        f"command, in {clone}: condor_submit {arguments}\n"
-        f"job list, {tmp_path / 'jobs.txt'}:\n{JOB_LIST}"
-    )
+    assert record == _submission_record(head, clone, arguments, tmp_path / "jobs.txt", JOB_LIST)
     assert (tmp_path / "logs").is_dir()

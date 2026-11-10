@@ -20,9 +20,10 @@ On lxplus, in bash:
 6. Each job's `batch/htcondor/logs/<sample>.<ClusterId>.<ProcId>.out` has a line
    `[job] stage=<stage> status=<status> seconds=<elapsed>` per stage. The job exits 0 when no seed failed, 3 when some
    were left out (each has a record in `$OUT/<sample>/failed/<stage>/`), 1 when a stage ended the chain, and 100 more
-   when the delivery failed. To rerun a chunk, submit a job list holding its line: its files and its seeds' records
-   are replaced.
+   when the delivery failed. To rerun a chunk, submit a job list holding its line: its files are replaced, and so are
+   its seeds' records of each stage that finishes.
 7. Once a sample's jobs have all ended: `batch/htcondor/finish.sh <sample> "$OUT"`, or for every sample,
    `for sample in $(cut -d' ' -f1 "$OUT/_batch/jobs.txt" | sort -u); do batch/htcondor/finish.sh "$sample" "$OUT"; done`.
    It runs `pair`, then `validate --view jets`, and exits as `validate` does: 0 valid, 3 valid with seeds left out,
-   1 problems found.
+   1 problems found. It also exits 1, naming them, if seeds listed for the sample in `$OUT/_batch/submission-*.txt`
+   have neither a manifest row nor a `convert` record: their jobs delivered nothing, so resubmit their chunks.
