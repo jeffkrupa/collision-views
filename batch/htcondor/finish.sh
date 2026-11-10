@@ -5,7 +5,7 @@
 #   finish.sh <sample> <out>
 set -euo pipefail
 sample="${1:?usage: finish.sh <sample> <out>}" out="${2:?usage: finish.sh <sample> <out>}"
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
 source "$here/env.sh"
 
 status=0

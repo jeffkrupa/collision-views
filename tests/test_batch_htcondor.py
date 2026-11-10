@@ -48,14 +48,16 @@ def _files(directory: Path) -> set[str]:
     return {path.relative_to(directory).as_posix() for path in directory.rglob("*") if path.is_file()}
 
 
-def _run(command: list[str], root: Path, **environment: str) -> subprocess.CompletedProcess[str]:
+def _run(
+    command: list[str], root: Path, cwd: Path | None = None, **environment: str
+) -> subprocess.CompletedProcess[str]:
     """Run a script with this interpreter as COLVIEWS_PYTHON (the venv, or the LCG view with its PYTHONPATH), its
-    scratch under root/scratch, and nothing from HTCondor."""
+    scratch under root/scratch, and nothing from HTCondor unless `environment` sets it."""
     scratch = root / "scratch"
     scratch.mkdir(parents=True, exist_ok=True)
-    inherited = {key: value for key, value in os.environ.items() if key != "_CONDOR_SCRATCH_DIR"}
+    inherited = {key: value for key, value in os.environ.items() if key not in ("_CONDOR_SCRATCH_DIR", "CDPATH")}
     full = {**inherited, "COLVIEWS_PYTHON": sys.executable, "TMPDIR": str(scratch), **environment}
-    return subprocess.run(command, env=full, capture_output=True, text=True, check=False)
+    return subprocess.run(command, env=full, cwd=cwd, capture_output=True, text=True, check=False)
 
 
 def _with_pythonpath(directory: Path) -> str:
@@ -90,7 +92,7 @@ class _JobRun:
     sample: Path
 
 
-def _job(root: Path, out: Path, seeds: list[int], **environment: str) -> _JobRun:
+def _job(root: Path, out: Path, seeds: list[int] | list[str], **environment: str) -> _JobRun:
     """job.sh on `seeds` of the input base root/input, delivering to `out`."""
     command = [str(BATCH / "job.sh"), SAMPLE_NAME, str(root / "input"), str(out), ",".join(map(str, seeds))]
     return _JobRun(_run(command, root, **environment), out / SAMPLE_NAME)
@@ -123,11 +125,11 @@ def _submission_record(commit: str, repository: Path, arguments: str, jobs: Path
     return f"colviews commit: {commit}\n{command}\njob list, {jobs}:\n{job_list}"
 
 
-def _write_submission(out: Path, cluster: int, seeds: list[int]) -> None:
-    """A submission record of one chunk per seed of the sample, then one chunk of another sample's seed."""
+def _write_submission(out: Path, name: str, seeds: list[int]) -> None:
+    """<out>/_batch/submission-<name>.txt: one chunk per seed of the sample, then one chunk of another sample's seed."""
     job_list = "".join(f"{SAMPLE_NAME} /input {seed}\n" for seed in seeds)
     job_list += f"prod100k_v1_zee_13TeV /zee {OUTSIDE_SEED}\n"
-    path = out / "_batch" / f"submission-{cluster}.txt"
+    path = out / "_batch" / f"submission-{name}.txt"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(_submission_record("0" * 40, REPOSITORY, "...", path.with_name("jobs.txt"), job_list), "utf-8")
 
@@ -215,17 +217,46 @@ def mixed_run(testdata: Path, tmp_path_factory: pytest.TempPathFactory) -> _JobR
     return _job(root, root / "out", [BAD_SEED, GOOD_SEED])
 
 
+REPLACED_FILE = f"truth/seed{GOOD_SEED}.parquet"  # a delivered file that the repaired run finds with other content
+
+
 @pytest.fixture(scope="module")
 def repaired_run(mixed_run: _JobRun, testdata: Path, tmp_path_factory: pytest.TempPathFactory) -> _JobRun:
     """job.sh on the mixed chunk again, once the bad seed has its PROVENANCE, into a copy of the mixed run's <out> to
-    which a stale record of the good seed and a record of a seed outside the chunk were added."""
+    which a stale record of the good seed and a record of a seed outside the chunk were added, and in which one of the
+    good seed's files was overwritten."""
     root = tmp_path_factory.mktemp("repaired_run")
     for seed in (BAD_SEED, GOOD_SEED):
         _link_seed(root / "input" / f"seed{seed}", testdata)
     shutil.copytree(mixed_run.sample, root / "out" / SAMPLE_NAME)
     _write_record(root / "out" / SAMPLE_NAME, "build_jets", GOOD_SEED)
     _write_record(root / "out" / SAMPLE_NAME, "convert", OUTSIDE_SEED)
+    (root / "out" / SAMPLE_NAME / REPLACED_FILE).write_bytes(b"not the truth jets")
     return _job(root, root / "out", [BAD_SEED, GOOD_SEED])
+
+
+SHORT_SEED = 1001343  # the test seed's files, but HepMC holds only its first 50 events
+
+
+def _first_events(source: Path, destination: Path, n_events: int) -> None:
+    """A copy of a gzipped HepMC3 file holding only its first `n_events` events."""
+    lines = gzip.decompress(source.read_bytes()).decode().splitlines(keepends=True)
+    starts = [index for index, line in enumerate(lines) if line.startswith("E ")]
+    end = next(index for index, line in enumerate(lines) if line.startswith("HepMC::Asciiv3-END_EVENT_LISTING"))
+    destination.parent.mkdir(parents=True)
+    destination.write_bytes(gzip.compress("".join(lines[: starts[n_events]] + lines[end:]).encode()))
+
+
+@pytest.fixture(scope="module")
+def unpaired_run(testdata: Path, tmp_path_factory: pytest.TempPathFactory) -> _JobRun:
+    """job.sh on a chunk of the bad seed and a seed whose HepMC lacks events 51 to 100, which `pair` cannot pair and
+    no record explains."""
+    root = tmp_path_factory.mktemp("unpaired_run")
+    _link_seed(root / "input" / f"seed{BAD_SEED}", testdata, left_out=("PROVENANCE",))
+    _link_seed(root / "input" / f"seed{SHORT_SEED}", testdata, left_out=("gen",))
+    hepmc = Path("gen") / "events.hepmc3.gz"
+    _first_events(testdata / hepmc, root / "input" / f"seed{SHORT_SEED}" / hepmc, 50)
+    return _job(root, root / "out", [BAD_SEED, SHORT_SEED])
 
 
 def test_a_good_seed_exits_0_and_delivers_exactly_its_files(good_run):
@@ -266,6 +297,10 @@ def test_a_rerun_after_the_repair_exits_0_and_removes_the_delivered_record(repai
 def test_a_stage_that_finished_removes_its_stale_record_of_a_chunk_seed_and_keeps_another_seeds(repaired_run):
     assert not record_path(repaired_run.sample, "build_jets", GOOD_SEED).exists()
     assert _first_line(record_path(repaired_run.sample, "convert", OUTSIDE_SEED)) == "ValueError: from an earlier run"
+
+
+def test_a_rerun_replaces_a_file_that_exists_in_out(repaired_run, direct_output):
+    assert (repaired_run.sample / REPLACED_FILE).read_bytes() == (direct_output / REPLACED_FILE).read_bytes()
 
 
 @pytest.fixture(scope="module")
@@ -333,6 +368,79 @@ def test_a_relative_out_is_refused_before_anything_runs(tmp_path):
     assert not list((tmp_path / "scratch").iterdir())
 
 
+def test_pair_status_1_counts_but_does_not_end_the_chain(unpaired_run):
+    logged = re.findall(r"^\[job\] stage=(\w+) status=(\d+) seconds=\d+$", unpaired_run.result.stdout, re.MULTILINE)
+    assert logged == [("convert", "3"), ("pair", "1"), ("build_truth", "0"), ("build_jets", "0"), ("export_jets", "0")]
+    assert unpaired_run.result.returncode == 1  # 1 from pair, not 3 from convert
+    assert _seed_files(SHORT_SEED) | {f"failed/convert/seed{BAD_SEED}.txt"} == _files(unpaired_run.sample)
+
+
+def test_a_chain_ending_status_other_than_1_counts_as_1(testdata, tmp_path):
+    _link_seed(tmp_path / "input" / f"seed{GOOD_SEED}", testdata)
+
+    run = _job(tmp_path, tmp_path / "out", ["not_a_seed"])  # `convert` rejects the argument: status 2 (argparse)
+
+    assert re.search(r"^\[job\] stage=convert status=2 seconds=\d+$", run.result.stdout, re.MULTILINE)
+    assert run.result.returncode == 1
+
+
+def test_a_later_status_3_does_not_lower_the_1_of_pair(tmp_path):
+    """With an interpreter that passes the version check to this one and gives `pair` status 1 and `build truth` 3."""
+    interpreter = tmp_path / "python"
+    interpreter.write_text(
+        "#!/bin/bash\n"
+        f'[ "$1" = -m ] || exec "{sys.executable}" "$@"\n'
+        'case "$3 ${4:-}" in "pair "*) exit 1 ;; "build truth") exit 3 ;; esac\n',
+        encoding="utf-8",
+    )
+    interpreter.chmod(0o755)
+
+    run = _job(tmp_path, tmp_path / "out", [GOOD_SEED], COLVIEWS_PYTHON=str(interpreter))
+
+    logged = re.findall(r"^\[job\] stage=(\w+) status=(\d+) seconds=\d+$", run.result.stdout, re.MULTILINE)
+    assert logged == [("convert", "0"), ("pair", "1"), ("build_truth", "3"), ("build_jets", "0"), ("export_jets", "0")]
+    assert run.result.returncode == 1
+
+
+def _code_tarball(directory: Path, change_job_sh: str = "") -> tuple[str, Path]:
+    """code-<commit>.tar.gz in `directory`, made as submit.sh does from a repository holding this one's code, with
+    `change_job_sh` added to its job.sh after the line sourcing env.sh. Returns the commit and the tarball."""
+    repository = directory / "repository"
+    ignored = shutil.ignore_patterns("__pycache__", "*.tar.gz", "logs", "overlay")
+    for name in ("src", "batch"):
+        shutil.copytree(REPOSITORY / name, repository / name, ignore=ignored)
+    for name in ("pyproject.toml", ".gitignore"):
+        shutil.copy(REPOSITORY / name, repository / name)
+    job_sh = repository / "batch" / "htcondor" / "job.sh"
+    source_line = 'source "$here/env.sh"\n'
+    job_sh.write_text(job_sh.read_text(encoding="utf-8").replace(source_line, source_line + change_job_sh))
+    _git(repository, "init", "-q")
+    _git(repository, "add", ".")
+    _git(repository, "commit", "-q", "-m", "code")
+    commit = _git(repository, "rev-parse", "HEAD").strip()
+    tarball = directory / f"code-{commit}.tar.gz"
+    _git(repository, "archive", "--format=tar.gz", "-o", str(tarball), "HEAD")
+    return commit, tarball
+
+
+def test_the_job_runs_the_shipped_job_sh_and_logs_the_shipped_commit(testdata, tmp_path):
+    """HTCondor's copy of job.sh comes from the clone at the job's start, which may have moved on since the submission;
+    here it is this repository's, and the submitted commit's job.sh prints one more line."""
+    condor_scratch = tmp_path / "condor_scratch"
+    condor_scratch.mkdir()
+    commit, _ = _code_tarball(condor_scratch, 'echo "[job] this is the shipped job.sh"\n')
+    shutil.copy(BATCH / "job.sh", condor_scratch / "condor_exec.exe")
+    _link_seed(tmp_path / "input" / f"seed{BAD_SEED}", testdata, left_out=("PROVENANCE",))
+    command = [str(condor_scratch / "condor_exec.exe"), SAMPLE_NAME, str(tmp_path / "input"), str(tmp_path / "out")]
+
+    result = _run([*command, str(BAD_SEED)], tmp_path, cwd=condor_scratch, _CONDOR_SCRATCH_DIR=str(condor_scratch))
+
+    assert result.returncode == 1, result.stderr  # the one seed fails at `convert`
+    assert "[job] this is the shipped job.sh" in result.stdout.splitlines()
+    assert f"[job] code commit={commit} from code-{commit}.tar.gz" in result.stdout.splitlines()
+    assert result.stdout.count("[job] host=") == 1
+
+
 # ---- finish.sh
 
 
@@ -349,8 +457,8 @@ def two_chunks_out(good_run: _JobRun, testdata: Path, tmp_path_factory: pytest.T
 def test_finish_after_two_chunks_makes_a_manifest_of_both_and_validates_with_status_0(two_chunks_out, tmp_path):
     out = tmp_path / "out"
     shutil.copytree(two_chunks_out, out)
-    _write_submission(out, 1, [GOOD_SEED])
-    _write_submission(out, 2, [SECOND_SEED])
+    _write_submission(out, "4242", [GOOD_SEED])
+    _write_submission(out, "pending-20261110T120000Z-7", [SECOND_SEED])  # one whose cluster id was not read
 
     result = _finish(tmp_path, out)
 
@@ -367,7 +475,7 @@ def test_finish_exits_3_when_a_chunk_had_a_bad_seed(two_chunks_out, testdata, tm
     shutil.copytree(two_chunks_out, out)
     _link_seed(tmp_path / "input" / f"seed{BAD_SEED}", testdata, left_out=("PROVENANCE",))
     assert _job(tmp_path, out, [BAD_SEED]).result.returncode == 1
-    _write_submission(out, 1, [GOOD_SEED, SECOND_SEED, BAD_SEED])  # BAD_SEED has no row, but its convert record
+    _write_submission(out, "4242", [GOOD_SEED, SECOND_SEED, BAD_SEED])  # BAD_SEED has no row, but its convert record
 
     result = _finish(tmp_path, out)
 
@@ -380,8 +488,8 @@ def test_finish_exits_1_naming_submitted_seeds_that_left_no_trace(two_chunks_out
     out = tmp_path / "out"
     shutil.copytree(two_chunks_out, out)
     untraced = list(range(2000001, 2000022))  # 21 seeds whose jobs delivered nothing
-    _write_submission(out, 1, [GOOD_SEED])
-    _write_submission(out, 2, [SECOND_SEED, *untraced])
+    _write_submission(out, "4242", [GOOD_SEED])
+    _write_submission(out, "4243", [SECOND_SEED, *untraced])
 
     result = _finish(tmp_path, out)
 
@@ -390,6 +498,17 @@ def test_finish_exits_1_naming_submitted_seeds_that_left_no_trace(two_chunks_out
     shown = ", ".join(map(str, untraced[:20]))
     expected = f"[finish] 21 submitted seeds have no manifest row and no convert record: {shown} (first 20 of 21)"
     assert expected in result.stderr.splitlines()
+
+
+def test_finish_exits_1_when_no_submission_lists_the_sample(two_chunks_out, tmp_path):
+    out = tmp_path / "out"
+    shutil.copytree(two_chunks_out, out)
+    _write_submission(out, "4242", [])  # another sample's chunk only
+
+    result = _finish(tmp_path, out)
+
+    assert result.returncode == 1
+    assert f"[finish] no {out}/_batch/submission-*.txt lists {SAMPLE_NAME}" in result.stderr.splitlines()
 
 
 # ---- env.sh
@@ -425,6 +544,13 @@ def test_env_sh_fails_naming_a_pyarrow_at_its_pin_without_zstd(tmp_path):
     assert expected in result.stderr.splitlines(), result.stderr
 
 
+def test_env_sh_sourced_by_a_relative_path_works_with_cdpath_set(tmp_path):
+    """With CDPATH set, `cd` to a relative path prints the directory, which a $(cd ... && pwd) would take in too."""
+    command = ["bash", "-c", "source batch/htcondor/env.sh"]
+    result = _run(command, tmp_path, cwd=REPOSITORY, CDPATH=".")
+    assert result.returncode == 0, result.stderr
+
+
 # ---- submit.sh
 
 
@@ -450,14 +576,22 @@ def clone(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def condor_submit(tmp_path: Path) -> Path:
-    """A directory holding a stub condor_submit, which appends its working directory and arguments to calls.txt beside
-    it and prints the cluster id as condor_submit does."""
+    """A directory holding a stub condor_submit. It appends its working directory and arguments to calls.txt beside
+    it, lists <out>/_batch as it finds it in batch_at_submit.txt, and prints a new cluster id, 4241 plus the number of
+    calls, as condor_submit does, or $STUB_OUTPUT if set."""
     directory = tmp_path / "bin"
     directory.mkdir()
     stub = directory / "condor_submit"
     stub.write_text(
-        '#!/bin/bash\necho "$PWD $*" >> "$(dirname "$0")/calls.txt"\n'
-        'echo "Submitting job(s).."\necho "2 job(s) submitted to cluster 4242."\n',
+        "#!/bin/bash\n"
+        'here="$(dirname "$0")"\n'
+        'echo "$PWD $*" >> "$here/calls.txt"\n'
+        'for argument in "$@"; do\n'
+        '  case "$argument" in out=*) ls "${argument#out=}/_batch" > "$here/batch_at_submit.txt" ;; esac\n'
+        "done\n"
+        'cluster=$((4241 + $(wc -l < "$here/calls.txt")))\n'
+        'echo "Submitting job(s).."\n'
+        'echo "${STUB_OUTPUT:-2 job(s) submitted to cluster $cluster.}"\n',
         encoding="utf-8",
     )
     stub.chmod(0o755)
@@ -467,56 +601,111 @@ def condor_submit(tmp_path: Path) -> Path:
 JOB_LIST = f"{SAMPLE_NAME} /input/ttbar_13TeV 1,2\n{SAMPLE_NAME} /input/ttbar_13TeV 3\n"
 
 
-def _submit(clone: Path, condor_submit: Path, tmp_path: Path) -> subprocess.CompletedProcess[str]:
+def _submit(
+    clone: Path, condor_submit: Path, tmp_path: Path, job_list: str | None = JOB_LIST, **environment: str
+) -> subprocess.CompletedProcess[str]:
+    """submit.sh on tmp_path/jobs.txt holding `job_list` (none if None), into tmp_path/out."""
     jobs = tmp_path / "jobs.txt"
-    jobs.write_text(JOB_LIST, encoding="utf-8")
+    if job_list is not None:
+        jobs.write_text(job_list, encoding="utf-8")
     submit = clone / "batch" / "htcondor" / "submit.sh"
     command = [str(submit), str(jobs), str(tmp_path / "out"), str(tmp_path / "logs")]
-    return _run(command, tmp_path, PATH=f"{condor_submit}{os.pathsep}{os.environ['PATH']}")
+    return _run(command, tmp_path, PATH=f"{condor_submit}{os.pathsep}{os.environ['PATH']}", **environment)
+
+
+def _arguments(commit: str, tmp_path: Path) -> str:
+    """What submit.sh gives condor_submit for the commit, with _submit's paths."""
+    paths = f"jobs={tmp_path / 'jobs.txt'} out={tmp_path / 'out'} logdir={tmp_path / 'logs'}"
+    return f"code=batch/htcondor/code-{commit}.tar.gz {paths} batch/htcondor/colviews.sub"
+
+
+def _change_readme(clone: Path) -> None:
+    (clone / "batch" / "htcondor" / "README.md").write_text("changed\n", encoding="utf-8")
 
 
 @pytest.mark.parametrize(
-    ("change", "message"),
+    ("change", "job_list", "message"),
     [
-        pytest.param(
-            lambda clone: (clone / "batch" / "htcondor" / "README.md").write_text("changed\n", encoding="utf-8"),
-            "uncommitted changes",
-            id="dirty_tree",
-        ),
+        pytest.param(_change_readme, JOB_LIST, "uncommitted changes", id="dirty_tree"),
         pytest.param(
             lambda clone: (clone / "batch" / "htcondor" / "overlay.tar.gz").unlink(),
+            JOB_LIST,
             "no batch/htcondor/overlay.tar.gz",
             id="no_overlay",
         ),
+        pytest.param(None, None, "is missing or empty", id="no_job_list"),
+        pytest.param(None, "", "is missing or empty", id="empty_job_list"),
+        # HTCondor queues a blank line as a copy of the job before it, and a `#` line as a job
+        pytest.param(None, JOB_LIST.replace("\n", "\n\n", 1), "\n2: \n", id="blank_line"),
+        pytest.param(None, f"#{SAMPLE_NAME} /input 4\n{JOB_LIST}", f"\n1: #{SAMPLE_NAME}", id="hash_line"),
+        pytest.param(None, f"{SAMPLE_NAME} 1,2\n", "\n1: ", id="two_fields"),
+        pytest.param(None, f"{SAMPLE_NAME} /input 1,x\n", "\n1: ", id="seed_not_an_integer"),
     ],
 )
-def test_submit_refuses_and_submits_nothing(clone, condor_submit, tmp_path, change, message):
-    change(clone)
+def test_submit_refuses_and_submits_nothing(clone, condor_submit, tmp_path, change, job_list, message):
+    if change is not None:
+        change(clone)
 
-    result = _submit(clone, condor_submit, tmp_path)
+    result = _submit(clone, condor_submit, tmp_path, job_list)
 
     assert result.returncode == 1
     assert message in result.stderr
     assert not (condor_submit / "calls.txt").exists()
-    assert not (clone / "batch" / "htcondor" / "code.tar.gz").exists()
+    assert not list((clone / "batch" / "htcondor").glob("code-*"))
     assert not (tmp_path / "out").exists()
 
 
-def test_submit_packs_head_submits_from_the_clone_and_writes_the_record(clone, condor_submit, tmp_path):
+def test_submit_packs_head_records_then_submits_from_the_clone(clone, condor_submit, tmp_path):
     result = _submit(clone, condor_submit, tmp_path)
 
     assert result.returncode == 0, result.stderr
     head = _git(clone, "rev-parse", "HEAD").strip()
-    tarball = clone / "batch" / "htcondor" / "code.tar.gz"
+    tarball = clone / "batch" / "htcondor" / f"code-{head}.tar.gz"
     tar = gzip.decompress(tarball.read_bytes())
     assert subprocess.run(["git", "get-tar-commit-id"], input=tar, capture_output=True).stdout.decode().strip() == head
     with tarfile.open(tarball) as archive:
         packed = sorted(member.name for member in archive.getmembers() if member.isfile())
     assert packed == sorted(_git(clone, "ls-files").splitlines())
 
-    paths = f"jobs={tmp_path / 'jobs.txt'} out={tmp_path / 'out'} logdir={tmp_path / 'logs'}"
-    arguments = f"{paths} batch/htcondor/colviews.sub"
+    arguments = _arguments(head, tmp_path)
     assert (condor_submit / "calls.txt").read_text(encoding="utf-8") == f"{clone} {arguments}\n"
+    assert re.fullmatch(r"submission-pending-\S+\.txt\n", (condor_submit / "batch_at_submit.txt").read_text())
+    assert [path.name for path in (tmp_path / "out" / "_batch").iterdir()] == ["submission-4242.txt"]
     record = (tmp_path / "out" / "_batch" / "submission-4242.txt").read_text(encoding="utf-8")
     assert record == _submission_record(head, clone, arguments, tmp_path / "jobs.txt", JOB_LIST)
     assert (tmp_path / "logs").is_dir()
+
+
+def test_two_submissions_at_different_commits_keep_both_tarballs(clone, condor_submit, tmp_path):
+    first = _git(clone, "rev-parse", "HEAD").strip()
+    assert _submit(clone, condor_submit, tmp_path).returncode == 0
+    _change_readme(clone)
+    _git(clone, "commit", "-q", "-a", "-m", "a later commit")
+    second = _git(clone, "rev-parse", "HEAD").strip()
+
+    assert _submit(clone, condor_submit, tmp_path).returncode == 0
+
+    for commit, cluster in ((first, 4242), (second, 4243)):
+        tarball = clone / "batch" / "htcondor" / f"code-{commit}.tar.gz"
+        with tarfile.open(tarball) as archive:
+            assert archive.pax_headers["comment"] == commit
+        record = (tmp_path / "out" / "_batch" / f"submission-{cluster}.txt").read_text(encoding="utf-8")
+        arguments = _arguments(commit, tmp_path)
+        assert record == _submission_record(commit, clone, arguments, tmp_path / "jobs.txt", JOB_LIST)
+
+
+def test_submit_without_a_cluster_id_says_the_jobs_were_submitted_and_names_the_pending_record(
+    clone, condor_submit, tmp_path
+):
+    result = _submit(clone, condor_submit, tmp_path, STUB_OUTPUT="no id here")
+
+    assert result.returncode == 1
+    pending = list((tmp_path / "out" / "_batch").glob("submission-pending-*.txt"))
+    assert len(pending) == 1
+    message = f"the jobs were submitted, but the record could not be named by its cluster id; it is {pending[0]}"
+    assert message in result.stderr
+    head = _git(clone, "rev-parse", "HEAD").strip()
+    expected = _submission_record(head, clone, _arguments(head, tmp_path), tmp_path / "jobs.txt", JOB_LIST)
+    assert pending[0].read_text(encoding="utf-8") == expected
+
+

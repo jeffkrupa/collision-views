@@ -4,8 +4,9 @@ see it.
 
     check_submitted.py <sample> <out>
 
-Reads the job lists of every <out>/_batch/submission-*.txt (submit.sh). Prints how many seeds were asked for, and
-exits 1 naming any seed with neither, at most _MAX_SEEDS_SHOWN of them, and their count.
+Reads the job lists of every <out>/_batch/submission-*.txt (submit.sh), pending ones included: their jobs may have been
+submitted. Prints how many seeds were asked for, and exits 1 if none was, or naming any seed with neither, at most
+_MAX_SEEDS_SHOWN of them, and their count.
 """
 
 import argparse
@@ -43,6 +44,9 @@ def main() -> int:
 
     sample_directory = args.out / args.sample
     asked = submitted_seeds(args.out, args.sample)
+    if not asked:
+        print(f"[finish] no {args.out}/_batch/submission-*.txt lists {args.sample}", file=sys.stderr)
+        return 1
     manifest = sample_directory / "manifest.parquet"
     with_rows = set()  # no manifest when `pair` stopped before writing one; validate names that
     if manifest.exists():

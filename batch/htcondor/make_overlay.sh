@@ -5,14 +5,14 @@
 # network access).
 #   make_overlay.sh <dir>        <dir> must not exist yet, so that the view is checked alone
 set -euo pipefail
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
 overlay="${1:?usage: make_overlay.sh <dir>}"
 if [ -e "$overlay" ]; then
   echo "make_overlay.sh: $overlay exists; give a new directory, so that the view is checked without an overlay" >&2
   exit 1
 fi
 mkdir -p "$overlay"
-COLVIEWS_OVERLAY="$(cd "$overlay" && pwd)"
+COLVIEWS_OVERLAY="$(cd -- "$overlay" >/dev/null && pwd)"
 export COLVIEWS_OVERLAY
 
 echo "make_overlay.sh: checking the view with an empty overlay; each pin it fails is installed"

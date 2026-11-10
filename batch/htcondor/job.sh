@@ -13,15 +13,31 @@ case "$out" in
   *) echo "[job] <out> must be an absolute path, got $out" >&2; exit 1 ;;
 esac
 
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
+self="$here/$(basename -- "${BASH_SOURCE[0]}")"
 # HTCondor starts the job in its own scratch directory and puts the transferred tarballs there; elsewhere a new
 # directory under TMPDIR, so that two runs never share one.
 scratch="${_CONDOR_SCRATCH_DIR:-$(mktemp -d "${TMPDIR:?}/colviews-job.XXXXXX")}"
 cd "$scratch"
-if [ -f code.tar.gz ]; then  # the submitted commit (submit.sh)
-  mkdir code
-  tar -xzf code.tar.gz -C code
+code_tarballs=(code-*.tar.gz)  # code-<commit>.tar.gz, the submitted commit (submit.sh); the pattern itself if none
+code_tarball=""
+if [ -f "${code_tarballs[0]}" ]; then
+  if [ "${#code_tarballs[@]}" -ne 1 ]; then
+    echo "[job] more than one code tarball: ${code_tarballs[*]}" >&2
+    exit 1
+  fi
+  code_tarball="$scratch/${code_tarballs[0]}"
+  if [ ! -d code ]; then
+    mkdir code
+    tar -xzf "$code_tarball" -C code
+  fi
   here="$scratch/code/batch/htcondor"
+  # HTCondor copies the executable from the clone when the job starts, and the clone may have moved on since the
+  # submission: the submitted commit's own job.sh runs instead. Everything above this line must therefore stay the
+  # same in every commit.
+  if ! cmp -s "$self" "$here/job.sh"; then
+    exec "$here/job.sh" "$@"
+  fi
 fi
 if [ -f overlay.tar.gz ]; then  # make_overlay.sh
   mkdir overlay
@@ -30,6 +46,11 @@ if [ -f overlay.tar.gz ]; then  # make_overlay.sh
 fi
 echo "[job] host=$(hostname) scratch=$scratch sample=$sample seeds=$4"
 source "$here/env.sh"
+if [ -n "$code_tarball" ]; then
+  # git archive stores the commit as the comment of the tarball's pax header
+  read_commit='import sys, tarfile; print(tarfile.open(sys.argv[1]).pax_headers["comment"])'
+  echo "[job] code commit=$("${COLVIEWS_PYTHON:-python3}" -c "$read_commit" "$code_tarball") from ${code_tarball##*/}"
+fi
 
 work="$scratch/out"
 worst=0
@@ -46,8 +67,13 @@ run_stage() {  # <stage> <colviews arguments...>: one stage, unless an earlier o
   echo "[job] stage=$stage status=$status seconds=$((SECONDS - start))"
   case "$status" in
     0) completed+=("$stage") ;;
-    3) completed+=("$stage"); worst=3 ;;  # finished with seeds left out: the chain goes on
-    *) worst=1; ended="$stage" ;;
+    3) completed+=("$stage"); [ "$worst" = 1 ] || worst=3 ;;  # finished with seeds left out: the chain goes on
+    *)
+      worst=1
+      # `pair` always writes the chunk's manifest, and the later stages use only its paired rows, so a key it cannot
+      # pair stops no seed (docs/DECISIONS.md, D27); its status still counts, and finish.sh reports the key
+      [ "$stage" = pair ] || ended="$stage"
+      ;;
   esac
 }
 run_stage convert convert "$sample" --input-base "$input_base" --seeds "${seeds[@]}"

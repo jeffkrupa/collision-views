@@ -8,7 +8,8 @@
 #
 # No `set -euo pipefail` here: this file is sourced, and would change the operator's shell.
 
-_colviews_repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# >/dev/null: with CDPATH set, cd also prints the path
+_colviews_repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." >/dev/null && pwd)"
 if [ -n "${COLVIEWS_PYTHON:-}" ]; then
   export PYTHONPATH="$_colviews_repo/src${PYTHONPATH:+:$PYTHONPATH}"
 else
