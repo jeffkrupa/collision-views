@@ -287,3 +287,14 @@ final completeness and physics checks are recorded as not done.
 **D28. How a run reports the seeds it left out (T16).** A failed seed leaves `failed/<stage>/seed<N>.txt`, one file per seed because the batch step runs seeds concurrently. A stage exits 0 when no seed failed, 3 when it finished with some seeds failed, and 1 when there was nothing to do or every seed attempted failed, so a batch job with seeds left out never looks clean and can still be told from a crash. What the configuration alone can show raises before the first seed; a feature, list or `event` block named in the export config but absent from the rows raises as `MissingFeatureError`, since it can only be seen with data. `pair` judges keys rather than seeds, so a seed left out with no rows at all does not change its status; `convert` and `validate` report that seed. An ATLAS file with no tracks or topo-clusters at all would stop on that error; none exists in the 4,000 NERSC files.
 
 **Site.** This work runs on NERSC Perlmutter, where EOS is not mounted, which is the only reason for copying from EOS (D26).
+
+## Made after the failed-seed fixes (2026-11-10)
+
+**D29. The production run happens at CERN, on HTCondor, reading EOS in place.** Lead's decision, replacing staging at NERSC (D26). Every PHYSLITE, NanoAOD and
+HepMC file of `prod100k_v1` is under `/eos/project/o/open-collider-sim/run2/prod100k_v1/<card>/seed<N>/`, which lxplus and its batch nodes mount, so nothing is
+copied. The work is small (9.4 core-hours for 5,000 seeds, D26); what Perlmutter would add is about 2 h of copying. This session cannot log in to lxplus, so the run is
+made by a separate session there (T18) from a handoff, on code pushed to GitHub. HepMC stays an input: the common truth jets and the pairing need the full
+list of visible particles, which only HepMC has.
+
+**Q6 settled by D29.** The S3DF block costs nothing extra at CERN, so the job list holds every seed directory found and the S3DF block is in the run; its 12
+seeds without NanoAOD and the one without `PROVENANCE` become records (D28). The lead can exclude it.

@@ -45,15 +45,15 @@ Status values: – (not specified), specified, implementing, in review, changes 
 
 ## Jet level over the production (D26, D27)
 
-T17 and T18 wait for the lead's answers on the site and the S3DF block (Q6).
+The run happens at CERN on HTCondor, reading EOS in place (D29); T18 is done by a session on lxplus from `HANDOFF_LXPLUS.md`.
 
 | ID | Wave | Task | Depends on | Status |
 |---|---|---|---|---|
 | T14 | 0 | Reader: a collection absent from a file reads as empty and is recorded | – | merged (a6f3f72) |
 | T15 | 0 | Export: a missing value never stops it; negative-energy members flagged; truth list 120 | – | merged (8066d37) |
 | T16 | 1 | A seed that fails is skipped and listed across the CLI; sample configs for the other six processes | T14, T15 | merged (cd8c1ad) |
-| T17 | 2 | Staging of the missing inputs; batch submission | T16 | – |
-| T18 | 3 | Run, validate, size and runtime table | T17 | – |
+| T17 | 2 | Batch submission on HTCondor at CERN, reading EOS in place | T16 | implementing |
+| T18 | 3 | Run on lxplus, validate, size and runtime table (handoff) | T17 | – |
 
 ## Moved out of M1 on purpose
 
