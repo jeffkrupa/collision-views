@@ -49,16 +49,20 @@ def _files(directory: Path) -> set[str]:
 
 
 def _run(
-    command: list[str], root: Path, cwd: Path | None = None, timeout: float = 600, **environment: str
+    command: list[str], root: Path, cwd: Path | None = None, **environment: str
 ) -> subprocess.CompletedProcess[str]:
     """Run a script with this interpreter as COLVIEWS_PYTHON (the venv, or the LCG view with its PYTHONPATH), its
-    scratch under root/scratch, and nothing from HTCondor unless `environment` sets it. Raises TimeoutExpired after
-    `timeout` seconds."""
+    scratch under root/scratch, and nothing from HTCondor unless `environment` sets it. A script that hangs raises
+    TimeoutExpired after 10 minutes."""
     scratch = root / "scratch"
     scratch.mkdir(parents=True, exist_ok=True)
-    inherited = {key: value for key, value in os.environ.items() if key not in ("_CONDOR_SCRATCH_DIR", "CDPATH")}
+    inherited = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in ("_CONDOR_SCRATCH_DIR", "CDPATH", "COLVIEWS_CODE_TARBALL")
+    }
     full = {**inherited, "COLVIEWS_PYTHON": sys.executable, "TMPDIR": str(scratch), **environment}
-    return subprocess.run(command, env=full, cwd=cwd, capture_output=True, text=True, check=False, timeout=timeout)
+    return subprocess.run(command, env=full, cwd=cwd, capture_output=True, text=True, check=False, timeout=600)
 
 
 def _with_pythonpath(directory: Path) -> str:
@@ -424,28 +428,41 @@ def _code_tarball(directory: Path, change_job_sh: str = "") -> tuple[str, Path]:
     return commit, tarball
 
 
-def test_the_job_runs_the_shipped_job_sh_and_logs_the_shipped_commit(testdata, tmp_path):
-    """HTCondor's copy of job.sh comes from the clone at the job's start, which may have moved on since the submission;
-    here it is this repository's, and the submitted commit's job.sh prints one more line. The minimal EL9 image has
-    no cmp, which once made the job re-run itself without end; a cmp that fails stands for it."""
+def _launch(condor_scratch: Path, root: Path, seeds: str) -> subprocess.CompletedProcess[str]:
+    """launch.sh as HTCondor runs it: copied into the job's scratch directory as condor_exec.exe, and started there."""
+    shutil.copy(BATCH / "launch.sh", condor_scratch / "condor_exec.exe")
+    command = [str(condor_scratch / "condor_exec.exe"), SAMPLE_NAME, str(root / "input"), str(root / "out"), seeds]
+    return _run(command, root, cwd=condor_scratch, _CONDOR_SCRATCH_DIR=str(condor_scratch))
+
+
+def test_launch_runs_the_shipped_job_sh_and_it_logs_the_shipped_commit(testdata, tmp_path):
+    """The clone's job.sh is this repository's; the submitted commit's prints one more line."""
     condor_scratch = tmp_path / "condor_scratch"
     condor_scratch.mkdir()
     commit, _ = _code_tarball(condor_scratch, 'echo "[job] this is the shipped job.sh"\n')
-    shutil.copy(BATCH / "job.sh", condor_scratch / "condor_exec.exe")
     _link_seed(tmp_path / "input" / f"seed{BAD_SEED}", testdata, left_out=("PROVENANCE",))
-    tools = tmp_path / "tools"
-    tools.mkdir()
-    (tools / "cmp").write_text("#!/bin/bash\nexit 127\n", encoding="utf-8")
-    (tools / "cmp").chmod(0o755)
-    command = [str(condor_scratch / "condor_exec.exe"), SAMPLE_NAME, str(tmp_path / "input"), str(tmp_path / "out")]
-    environment = {"_CONDOR_SCRATCH_DIR": str(condor_scratch), "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
 
-    result = _run([*command, str(BAD_SEED)], tmp_path, cwd=condor_scratch, timeout=120, **environment)
+    result = _launch(condor_scratch, tmp_path, str(BAD_SEED))
 
     assert result.returncode == 1, result.stderr  # the one seed fails at `convert`
     assert "[job] this is the shipped job.sh" in result.stdout.splitlines()
     assert f"[job] code commit={commit} from code-{commit}.tar.gz" in result.stdout.splitlines()
-    assert result.stdout.count("[job] host=") == 1
+
+
+@pytest.mark.parametrize("n_tarballs", [0, 2])
+def test_launch_refuses_unless_exactly_one_code_tarball_is_in_scratch(tmp_path, n_tarballs):
+    condor_scratch = tmp_path / "condor_scratch"
+    condor_scratch.mkdir()
+    for index in range(n_tarballs):
+        (condor_scratch / f"code-{index}.tar.gz").write_bytes(b"")
+
+    result = _launch(condor_scratch, tmp_path, str(GOOD_SEED))
+
+    assert result.returncode == 1
+    assert f"[launch] expected one code-*.tar.gz in {condor_scratch}" in result.stderr
+    assert sorted(path.name for path in condor_scratch.iterdir()) == sorted(
+        ["condor_exec.exe", *(f"code-{index}.tar.gz" for index in range(n_tarballs))]
+    )
 
 
 # ---- finish.sh
@@ -584,8 +601,8 @@ def clone(tmp_path: Path) -> Path:
 @pytest.fixture
 def condor_submit(tmp_path: Path) -> Path:
     """A directory holding a stub condor_submit. It appends its working directory and arguments to calls.txt beside
-    it, lists <out>/_batch as it finds it in batch_at_submit.txt, and prints a new cluster id, 4241 plus the number of
-    calls, as condor_submit does, or $STUB_OUTPUT if set."""
+    it, lists <out>/_batch as it finds it in batch_at_submit.txt, prints a new cluster id, 4241 plus the number of
+    calls, as condor_submit does, or $STUB_OUTPUT if set, and exits with $STUB_EXIT, 0 if unset."""
     directory = tmp_path / "bin"
     directory.mkdir()
     stub = directory / "condor_submit"
@@ -598,7 +615,8 @@ def condor_submit(tmp_path: Path) -> Path:
         "done\n"
         'cluster=$((4241 + $(wc -l < "$here/calls.txt")))\n'
         'echo "Submitting job(s).."\n'
-        'echo "${STUB_OUTPUT:-2 job(s) submitted to cluster $cluster.}"\n',
+        'echo "${STUB_OUTPUT:-2 job(s) submitted to cluster $cluster.}"\n'
+        'exit "${STUB_EXIT:-0}"\n',
         encoding="utf-8",
     )
     stub.chmod(0o755)
@@ -647,6 +665,11 @@ def _change_readme(clone: Path) -> None:
         pytest.param(None, f"#{SAMPLE_NAME} /input 4\n{JOB_LIST}", f"\n1: #{SAMPLE_NAME}", id="hash_line"),
         pytest.param(None, f"{SAMPLE_NAME} 1,2\n", "\n1: ", id="two_fields"),
         pytest.param(None, f"{SAMPLE_NAME} /input 1,x\n", "\n1: ", id="seed_not_an_integer"),
+        # check_submitted.py splits a line on single spaces, and HTCondor also splits at a comma
+        pytest.param(None, f"{SAMPLE_NAME}\t/input 1\n", "\n1: ", id="tab"),
+        pytest.param(None, f"{SAMPLE_NAME}  /input 1\n", "\n1: ", id="double_space"),
+        pytest.param(None, f" {SAMPLE_NAME} /input 1\n", "\n1: ", id="leading_space"),
+        pytest.param(None, f"{SAMPLE_NAME},x /input 1\n", "\n1: ", id="comma_in_the_sample"),
     ],
 )
 def test_submit_refuses_and_submits_nothing(clone, condor_submit, tmp_path, change, job_list, message):
@@ -711,6 +734,20 @@ def test_submit_without_a_cluster_id_says_the_jobs_were_submitted_and_names_the_
     assert len(pending) == 1
     message = f"the jobs were submitted, but the record could not be named by its cluster id; it is {pending[0]}"
     assert message in result.stderr
+    head = _git(clone, "rev-parse", "HEAD").strip()
+    expected = _submission_record(head, clone, _arguments(head, tmp_path), tmp_path / "jobs.txt", JOB_LIST)
+    assert pending[0].read_text(encoding="utf-8") == expected
+
+
+def test_a_failed_condor_submit_keeps_the_pending_record_and_says_when_to_delete_it(clone, condor_submit, tmp_path):
+    failure = "ERROR: Failed to connect to local queue manager"
+    result = _submit(clone, condor_submit, tmp_path, STUB_OUTPUT=failure, STUB_EXIT="1")
+
+    assert result.returncode == 1
+    assert failure in result.stdout
+    pending = list((tmp_path / "out" / "_batch").glob("submission-pending-*.txt"))
+    assert len(pending) == 1
+    assert f"submit.sh: condor_submit failed. If it queued no jobs (condor_q), delete {pending[0]}" in result.stderr
     head = _git(clone, "rev-parse", "HEAD").strip()
     expected = _submission_record(head, clone, _arguments(head, tmp_path), tmp_path / "jobs.txt", JOB_LIST)
     assert pending[0].read_text(encoding="utf-8") == expected

@@ -14,31 +14,10 @@ case "$out" in
 esac
 
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
-self="$here/$(basename -- "${BASH_SOURCE[0]}")"
 # HTCondor starts the job in its own scratch directory and puts the transferred tarballs there; elsewhere a new
 # directory under TMPDIR, so that two runs never share one.
 scratch="${_CONDOR_SCRATCH_DIR:-$(mktemp -d "${TMPDIR:?}/colviews-job.XXXXXX")}"
 cd "$scratch"
-code_tarballs=(code-*.tar.gz)  # code-<commit>.tar.gz, the submitted commit (submit.sh); the pattern itself if none
-code_tarball=""
-if [ -f "${code_tarballs[0]}" ]; then
-  if [ "${#code_tarballs[@]}" -ne 1 ]; then
-    echo "[job] more than one code tarball: ${code_tarballs[*]}" >&2
-    exit 1
-  fi
-  code_tarball="$scratch/${code_tarballs[0]}"
-  if [ ! -d code ]; then
-    mkdir code
-    tar -xzf "$code_tarball" -C code
-  fi
-  here="$scratch/code/batch/htcondor"
-  # HTCondor copies the executable from the clone when the job starts, and the clone may have moved on since the
-  # submission: the submitted commit's own job.sh runs instead. Everything above this line must therefore stay the
-  # same in every commit. Compared in bash, as a minimal EL9 image has no cmp; the shipped job.sh is never re-run.
-  if [ "$self" != "$here/job.sh" ] && [ "$(< "$self")" != "$(< "$here/job.sh")" ]; then
-    exec "$here/job.sh" "$@"
-  fi
-fi
 if [ -f overlay.tar.gz ]; then  # make_overlay.sh
   mkdir overlay
   tar -xzf overlay.tar.gz -C overlay
@@ -46,10 +25,11 @@ if [ -f overlay.tar.gz ]; then  # make_overlay.sh
 fi
 echo "[job] host=$(hostname) scratch=$scratch sample=$sample seeds=$4"
 source "$here/env.sh"
-if [ -n "$code_tarball" ]; then
+if [ -n "${COLVIEWS_CODE_TARBALL:-}" ]; then  # this job.sh was unpacked from it by launch.sh
   # git archive stores the commit as the comment of the tarball's pax header
   read_commit='import sys, tarfile; print(tarfile.open(sys.argv[1]).pax_headers["comment"])'
-  echo "[job] code commit=$("${COLVIEWS_PYTHON:-python3}" -c "$read_commit" "$code_tarball") from ${code_tarball##*/}"
+  commit="$("${COLVIEWS_PYTHON:-python3}" -c "$read_commit" "$COLVIEWS_CODE_TARBALL")"
+  echo "[job] code commit=$commit from ${COLVIEWS_CODE_TARBALL##*/}"
 fi
 
 work="$scratch/out"

@@ -16,8 +16,8 @@ On lxplus, in bash:
    `python3 batch/htcondor/make_jobs.py --input-root /eos/project/o/open-collider-sim/run2/prod100k_v1 > "$OUT/_batch/jobs.txt"`.
    One line per job; `--chunk` sets the seeds per job (default 50).
 5. `batch/htcondor/submit.sh "$OUT/_batch/jobs.txt" "$OUT" batch/htcondor/logs`. It checks the job list, ships
-   `HEAD` as `batch/htcondor/code-<commit>.tar.gz` (kept, so that idle jobs keep their code after a later submission),
-   and records the commit, the command and the job list in `$OUT/_batch/submission-<ClusterId>.txt`. That record is
+   `HEAD` as `batch/htcondor/code-<commit>.tar.gz` (kept, so that idle jobs keep their code after a later submission;
+   each job's executable, `launch.sh`, unpacks it and runs that commit's `job.sh`), and records the commit, the command and the job list in `$OUT/_batch/submission-<ClusterId>.txt`. That record is
    written as `submission-pending-*.txt` before `condor_submit` and renamed after; a pending one left behind is named
    in the error and still counts as submitted.
 6. Each job's `batch/htcondor/logs/<sample>.<ClusterId>.<ProcId>.out` has `[job] code commit=<commit>` and a line

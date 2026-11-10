@@ -22,5 +22,8 @@ if [ "${#pins[@]}" -gt 0 ]; then
   "${COLVIEWS_PYTHON:-python3}" -m pip install --no-deps --target "$COLVIEWS_OVERLAY" "${pins[@]}"
 fi
 "${COLVIEWS_PYTHON:-python3}" "$here/check_versions.py"  # with the overlay, every pin must now pass
-tar -czf "$here/overlay.tar.gz" -C "$COLVIEWS_OVERLAY" .
+# packed under a temporary name, then renamed: HTCondor reads overlay.tar.gz when each job starts, and an idle job
+# must never pick up a half-written one
+tar -czf "$here/overlay.tar.gz.tmp" -C "$COLVIEWS_OVERLAY" .
+mv "$here/overlay.tar.gz.tmp" "$here/overlay.tar.gz"
 echo "make_overlay.sh: installed ${pins[*]:-nothing}; packed $here/overlay.tar.gz"

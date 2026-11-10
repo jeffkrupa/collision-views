@@ -11,9 +11,11 @@ if [ ! -s "$jobs" ]; then
   exit 1
 fi
 jobs="$(realpath "$jobs")"
-# Every line `<sample> <input base> <seed>,<seed>,...`: HTCondor queues a blank line as a copy of the job before it,
-# and a `#` line as a job.
-bad_lines="$(awk '/^[[:space:]]*#/ || NF != 3 || $3 !~ /^[0-9]+(,[0-9]+)*$/ { print FNR": "$0 }' "$jobs")"
+# Every line exactly `<sample> <input base> <seed>,<seed>,...`, with single spaces, as check_submitted.py splits it and
+# with no comma before the seeds, where HTCondor would split too. HTCondor queues a blank line as a copy of the job
+# before it, and a `#` line as a job.
+line_form='^[^[:space:],#]+ [^[:space:],]+ [0-9]+(,[0-9]+)*$'
+bad_lines="$(awk -v form="$line_form" '$0 !~ form { print FNR": "$0 }' "$jobs")"
 if [ -n "$bad_lines" ]; then
   echo "submit.sh: $jobs: each line must be '<sample> <input base> <seed>,<seed>,...'; these are not:" >&2
   echo "$bad_lines" >&2

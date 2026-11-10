@@ -17,8 +17,8 @@ if ! defined logdir
   logdir = batch/htcondor/logs
 endif
 
-# job.sh runs the job.sh of the code tarball, if this copy, read from the clone when the job starts, differs from it
-executable              = batch/htcondor/job.sh
+# read from the clone when the job starts: it unpacks the code tarball and runs the submitted commit's job.sh
+executable              = batch/htcondor/launch.sh
 arguments               = $(sample) $(input_base) $(out) $(seeds)
 # the code at the submitted commit and the overlay of the LCG view go with the job; the job copies its results to
 # $(out) itself, so nothing is transferred back
