@@ -1,0 +1,34 @@
+# HTCondor submit file of the jet-level run: one job per line of a job list (make_jobs.py), each running job.sh on one
+# chunk of seeds. submit.sh submits it from the clone's root, where the relative paths below point:
+#   condor_submit jobs=<jobs file> out=<out> [logdir=<logdir>] batch/htcondor/colviews.sub
+# jobs and out have no default; out is absolute, an EOS path the nodes reach through FUSE. A name=value given to
+# condor_submit wins over the defaults here ("if ! defined"), as in multidetector-dataset's condor/submit.sub.
+if ! defined logdir
+  logdir = batch/htcondor/logs
+endif
+
+executable              = batch/htcondor/job.sh
+arguments               = $(sample) $(input_base) $(out) $(seeds)
+# the code at the submitted commit and the overlay of the LCG view go with the job; the job copies its results to
+# $(out) itself, so nothing is transferred back
+transfer_input_files    = batch/htcondor/code.tar.gz, batch/htcondor/overlay.tar.gz
+should_transfer_files   = YES
+when_to_transfer_output = ON_EXIT
+transfer_output_files   = ""
+output                  = $(logdir)/$(sample).$(ClusterId).$(ProcId).out
+error                   = $(logdir)/$(sample).$(ClusterId).$(ProcId).err
+# one log file per cluster (no ProcId in its name), which EosSubmit requires and costs nothing elsewhere
+log                     = $(logdir)/colviews.$(ClusterId).log
+
+# the Kerberos credential goes to the node, so that the job can write to EOS through FUSE
+MY.SendCredential       = True
+requirements            = (OpSysAndVer =?= "AlmaLinux9")
+request_cpus            = 1
+# peak measured 0.64 GB (docs/DECISIONS.md, D26); about 36 MB of output per seed on scratch, inputs read through FUSE
+request_memory          = 2GB
+request_disk            = 4GB
+# microcentury: 1 h
++JobFlavour             = "microcentury"
+
+# each line: <sample> <input base> <seed>,<seed>,... ; the last variable takes the rest of the line
+queue sample, input_base, seeds from $(jobs)
