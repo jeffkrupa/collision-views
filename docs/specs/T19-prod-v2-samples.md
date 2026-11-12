@@ -8,7 +8,7 @@ Today only `samples/prod100k_v1_*.yaml` exist and `batch/htcondor/make_jobs.py` 
 them would label every output `colviews.production = prod100k_v1` and deliver into the existing `<out>/prod100k_v1_<card>/`, where `finish.sh` would
 rewrite their manifests and pairing reports. So `prod_v2` gets its own samples, `prod_v2_<card>`, which name their own output directories.
 
-Base: `main` at `02093a1`.
+Base: `main` at `23d8182`.
 
 ## Sample configs
 

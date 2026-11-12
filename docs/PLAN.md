@@ -54,8 +54,8 @@ The run happens at CERN on HTCondor, reading EOS in place (D29); T18 is done by 
 | T16 | 1 | A seed that fails is skipped and listed across the CLI; sample configs for the other six processes | T14, T15 | merged (cd8c1ad) |
 | T17 | 2 | Batch submission on HTCondor at CERN, reading EOS in place | T16 | merged (07b6090) |
 | T18 | 3 | Run on lxplus, validate, size and runtime table (handoff) | T17 | done 2026-11-12 at 812e239, reported (`RUN_prod100k_v1.md`) |
-| T19 | 4 | Sample configs for `prod_v2`; `make_jobs.py --production` (D31) | T18 | specified |
-| T20 | 5 | Run `prod_v2` on lxplus, validate, size and runtime table | T19 | – |
+| T19 | 4 | Sample configs for `prod_v2`; `make_jobs.py --production` (D31) | T18 | merged (5e77d5c) |
+| T20 | 5 | Run `prod_v2` on lxplus, validate, size and runtime table | T19 | running |
 
 ## Moved out of M1 on purpose
 
