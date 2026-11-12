@@ -12,6 +12,16 @@ SAMPLE_NAME = "prod100k_v1_ttbar_13TeV"
 TEST_SEED = 1001341
 # The commit in the test seed's PROVENANCE file, read by eye.
 TEST_SEED_COMMIT = "5823182a99ef6e00de611e7da8273e0ab038fc5a"
+# The seven cards of each production.
+CARDS = (
+    "ttbar_13TeV",
+    "zee_13TeV",
+    "zmumu_13TeV",
+    "qcd_dijet_13TeV_pthat80to120",
+    "qcd_dijet_13TeV_pthat170to300",
+    "qcd_dijet_13TeV_pthat470to600",
+    "qcd_dijet_13TeV_pthat1800to2400",
+)
 
 GOOD_CONFIG = """
 name: {name}
@@ -51,23 +61,19 @@ def test_packaged_sample_has_the_three_source_files(config):
     )
 
 
-@pytest.mark.parametrize(
-    "card",
-    [
-        "ttbar_13TeV",
-        "zee_13TeV",
-        "zmumu_13TeV",
-        "qcd_dijet_13TeV_pthat80to120",
-        "qcd_dijet_13TeV_pthat170to300",
-        "qcd_dijet_13TeV_pthat470to600",
-        "qcd_dijet_13TeV_pthat1800to2400",
-    ],
-)
+@pytest.mark.parametrize("card", CARDS)
 def test_the_seven_samples_load_and_differ_only_in_name_and_sample(config, card):
     other = load_sample(f"prod100k_v1_{card}")
     assert other.name == f"prod100k_v1_{card}"
     assert other.sample == card
     assert replace(other, name=config.name, sample=config.sample) == config
+
+
+@pytest.mark.parametrize("card", CARDS)
+def test_each_prod_v2_sample_is_that_of_prod100k_v1_under_its_own_name_and_production(card):
+    prod_v2 = load_sample(f"prod_v2_{card}")
+    assert prod_v2.production == "prod_v2"
+    assert prod_v2 == replace(load_sample(f"prod100k_v1_{card}"), name=f"prod_v2_{card}", production="prod_v2")
 
 
 def test_unknown_sample_raises():

@@ -157,13 +157,14 @@ def input_root(tmp_path: Path) -> dict[str, list[int]]:
     return seeds
 
 
-def _make_jobs(tmp_path: Path) -> subprocess.CompletedProcess[str]:
-    command = [sys.executable, str(BATCH / "make_jobs.py"), "--input-root", str(tmp_path / "input")]
-    return _run([*command, "--chunk", str(CHUNK)], tmp_path, PYTHONPATH=_with_pythonpath(REPOSITORY / "src"))
+def _make_jobs(tmp_path: Path, production: str) -> subprocess.CompletedProcess[str]:
+    command = [sys.executable, str(BATCH / "make_jobs.py"), "--production", production]
+    command += ["--input-root", str(tmp_path / "input"), "--chunk", str(CHUNK)]
+    return _run(command, tmp_path, PYTHONPATH=_with_pythonpath(REPOSITORY / "src"))
 
 
 def test_make_jobs_chunks_each_samples_seeds_on_their_own_for_all_seven_samples(input_root, tmp_path):
-    result = _make_jobs(tmp_path)
+    result = _make_jobs(tmp_path, "prod100k_v1")
     assert result.returncode == 0, result.stderr
 
     lines = [line.split(" ") for line in result.stdout.splitlines()]
@@ -181,8 +182,25 @@ def test_make_jobs_chunks_each_samples_seeds_on_their_own_for_all_seven_samples(
         assert [seed for _, chunk in chunks[name] for seed in chunk] == seeds
 
 
+def test_make_jobs_lists_prod_v2_as_prod100k_v1_under_its_own_sample_names(input_root, tmp_path):
+    """The two productions share the cards, so on one input root their job lists differ only in the sample names."""
+    prod100k_v1, prod_v2 = _make_jobs(tmp_path, "prod100k_v1"), _make_jobs(tmp_path, "prod_v2")
+    assert prod100k_v1.returncode == prod_v2.returncode == 0, prod_v2.stderr
+    lines = prod100k_v1.stdout.splitlines()
+    assert lines and all(line.startswith("prod100k_v1_") for line in lines)
+    assert prod_v2.stdout.splitlines() == ["prod_v2_" + line.removeprefix("prod100k_v1_") for line in lines]
+
+
+def test_make_jobs_rejects_a_production_without_configs_naming_those_with(input_root, tmp_path):
+    result = _make_jobs(tmp_path, "no_such_production")
+    assert result.returncode == 2
+    assert result.stdout == ""
+    for production in ("no_such_production", "prod100k_v1", "prod_v2"):
+        assert production in result.stderr
+
+
 def test_make_jobs_writes_byte_identical_output_from_two_runs(input_root, tmp_path):
-    first, second = _make_jobs(tmp_path), _make_jobs(tmp_path)
+    first, second = _make_jobs(tmp_path, "prod100k_v1"), _make_jobs(tmp_path, "prod100k_v1")
     assert first.returncode == second.returncode == 0
     assert first.stdout and first.stdout == second.stdout
 
