@@ -8,7 +8,7 @@ Task specs: `specs/`. Rules every implementer and reviewer follows: `specs/READM
 | | Content | Status |
 |---|---|---|
 | **M1** | Readers, key map, link resolver, pairing manifest, event-level Parquet on the test files; all tests green. Report: design note (`DESIGN_NOTE_M1.md`), events/s per core, size per event with and without pile-up candidates | **done 2026-11-08, reported** |
-| M2 | Jets first (`DECISIONS.md`, D16): common truth jets, jet-level paired table, its padded h5 export, physics closure. Then truth MET and hard-process record, particle-level tables, optional METMaker step, truth-matching module | jet level done 2026-11-08 and reported; next is that level over the production (D26); the rest waits for the lead |
+| M2 | Jets first (`DECISIONS.md`, D16): common truth jets, jet-level paired table, its padded h5 export, physics closure. Then truth MET and hard-process record, particle-level tables, optional METMaker step, truth-matching module | jet level done 2026-11-08 and reported; that level over the production done 2026-11-12 and reported (`RUN_prod100k_v1.md`); the rest waits for the lead |
 | M3 | Loaders (paired and unpaired), tensor export beyond the jet h5 (D18), docs with the 20-line example | not started |
 | M4 | Batch submission, scale test on full `prod100k_v1` tt̄, size and runtime table | not started |
 
@@ -53,7 +53,7 @@ The run happens at CERN on HTCondor, reading EOS in place (D29); T18 is done by 
 | T15 | 0 | Export: a missing value never stops it; negative-energy members flagged; truth list 120 | – | merged (8066d37) |
 | T16 | 1 | A seed that fails is skipped and listed across the CLI; sample configs for the other six processes | T14, T15 | merged (cd8c1ad) |
 | T17 | 2 | Batch submission on HTCondor at CERN, reading EOS in place | T16 | merged (07b6090) |
-| T18 | 3 | Run on lxplus, validate, size and runtime table (handoff) | T17 | handed off to an lxplus session |
+| T18 | 3 | Run on lxplus, validate, size and runtime table (handoff) | T17 | done 2026-11-12 at 812e239, reported (`RUN_prod100k_v1.md`) |
 
 ## Moved out of M1 on purpose
 

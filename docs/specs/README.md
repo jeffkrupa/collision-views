@@ -31,10 +31,13 @@ cd <worktree> && mkdir -p /pscratch/sd/j/jkrupa/collision-views/tmp/<task id> &&
   `gen/events.hepmc3.gz`, `PROVENANCE`.
 - Temporary files go in `/pscratch/sd/j/jkrupa/collision-views/tmp/<task id>/`, not in the repo or `/tmp`.
 
-**At CERN (lxplus)**, the environment is LCG_110 with the overlay of `batch/htcondor/` (`docs/DESIGN.md`, D15, D29), and the test data is the same seed on EOS:
+**At CERN (lxplus)**, the environment is LCG_110 with the overlay of `batch/htcondor/` (`docs/DESIGN.md`, D15, D29), and the test data is a local copy
+of the same seed's five input files (`PROVENANCE`, `atlas/DAOD_PHYSLITE.out.pool.root`, `atlas/pfo_weight.root`, `cms/step6_nano.root`,
+`gen/events.hepmc3.gz`) in `/tmp/$USER/colviews-testdata/prod100k_v1/ttbar_13TeV/seed1001341`. It must sit alone in its directory, as on Perlmutter: some
+tests convert every seed in the parent, which on EOS is the whole production sample (`docs/RUN_prod100k_v1.md`).
 
 ```
-cd ~/collision-views && export COLVIEWS_OVERLAY=$PWD/batch/htcondor/overlay && source batch/htcondor/env.sh && mkdir -p /tmp/$USER/colviews-tests && TMPDIR=/tmp/$USER/colviews-tests COLVIEWS_TESTDATA=/eos/project/o/open-collider-sim/run2/prod100k_v1/ttbar_13TeV/seed1001341 python3 -m pytest -q -p no:cacheprovider
+cd ~/collision-views && export COLVIEWS_OVERLAY=$PWD/batch/htcondor/overlay && source batch/htcondor/env.sh && mkdir -p /tmp/$USER/colviews-tests && TMPDIR=/tmp/$USER/colviews-tests COLVIEWS_TESTDATA=/tmp/$USER/colviews-testdata/prod100k_v1/ttbar_13TeV/seed1001341 python3 -m pytest -q -p no:cacheprovider
 ```
 
 Build the overlay once with `batch/htcondor/make_overlay.sh batch/htcondor/overlay`. Temporary files go on local disk, never on EOS.

@@ -298,3 +298,15 @@ list of visible particles, which only HepMC has.
 
 **Q6 settled by D29.** The S3DF block costs nothing extra at CERN, so the job list holds every seed directory found and the S3DF block is in the run; its 12
 seeds without NanoAOD and the one without `PROVENANCE` become records (D28). The lead can exclude it.
+
+## Made during the production run (2026-11-12)
+
+**D30. ATLAS MET φ is byte-identical only on one CPU class; the run went ahead with it.** Lead's decision. `sources/atlas_physlite.py` takes `np.arctan2`
+of float32 `mpx`, `mpy`, and NumPy's float32 kernel differs by 1 to 2 ulp (at most 4.8e-7 rad) between AVX-512 (`x86_64-v4`) and AVX2 (`x86_64-v3`)
+nodes, which HTCondor's pool mixes. Six `event.met_*_phi` fields of the ATLAS source and jet-view Parquet are affected; the h5 export, CMS, HepMC and
+truth are not, and the cross-site h5 checksums hold on both classes. In `prod100k_v1`, 4 of 101 chunks ran on `x86_64-v4` (`RUN_prod100k_v1.md`). Taking
+`arctan2` in float64 and casting after, as HepMC and truth do, would make reruns byte-identical everywhere, as `DESIGN.md` says they are; it is left to a
+later task.
+
+**On lxplus the suite needs a copy of the test seed alone in its directory** (`specs/README.md`), as on Perlmutter: some tests convert every seed in
+the test seed's parent directory, which on EOS is the whole production sample.

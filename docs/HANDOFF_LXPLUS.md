@@ -1,5 +1,8 @@
 # Handoff: run the jet level of `prod100k_v1` on lxplus (T18)
 
+**Done 2026-11-12; the report is `docs/RUN_prod100k_v1.md`.** Two corrections from that run are made below: the suite needs a copy of the test seed
+alone in its directory, and lxplus runs HTCondor 25.0.14.
+
 You are continuing `collision-views` (package `colviews`, GitHub `jeffkrupa/collision-views`, branch `main`). It turns the open-collider-sim
 production into paired ATLAS / CMS / truth jet datasets. The code is finished and tested for this run. Your task is to run it on HTCondor at CERN
 over all of `prod100k_v1`, check the result, and report. The previous session ran on NERSC Perlmutter, where EOS is not mounted. That is why
@@ -64,12 +67,15 @@ Seeds per card: NERSC block, commit `5823182`; S3DF block, commit `e7b355d`.
      ```
    - Check the AFS quota with `fs lq ~`; the overlay and the logs need a few hundred MB.
    - Run the full suite, with `TMPDIR` on local disk, not EOS. Every test must pass; report the summary line. (`docs/specs/README.md` gives the
-     Perlmutter command; this is the lxplus one.)
+     Perlmutter command; this is the lxplus one.) `COLVIEWS_TESTDATA` must be a copy of the test seed alone in its directory: some tests convert
+     every seed in its parent, which on EOS is the whole ttbar sample (20 h and 61 GB of scratch before it was stopped, 2026-11-11).
      ```
+     T=/tmp/$USER/colviews-testdata/prod100k_v1/ttbar_13TeV/seed1001341
+     S=/eos/project/o/open-collider-sim/run2/prod100k_v1/ttbar_13TeV/seed1001341
+     mkdir -p $T/atlas $T/cms $T/gen && cp $S/PROVENANCE $T/ && cp $S/atlas/DAOD_PHYSLITE.out.pool.root $S/atlas/pfo_weight.root $T/atlas/ \
+       && cp $S/cms/step6_nano.root $T/cms/ && cp $S/gen/events.hepmc3.gz $T/gen/
      mkdir -p /tmp/$USER/colviews-tests
-     TMPDIR=/tmp/$USER/colviews-tests \
-     COLVIEWS_TESTDATA=/eos/project/o/open-collider-sim/run2/prod100k_v1/ttbar_13TeV/seed1001341 \
-     python3 -m pytest -q -p no:cacheprovider
+     TMPDIR=/tmp/$USER/colviews-tests COLVIEWS_TESTDATA=$T python3 -m pytest -q -p no:cacheprovider
      ```
 3. **Cross-site check, interactively on lxplus.**
    - Run `batch/htcondor/job.sh` directly (outside HTCondor it takes the environment from `COLVIEWS_OVERLAY`) with a local directory as
@@ -103,7 +109,7 @@ Seeds per card: NERSC block, commit `5823182`; S3DF block, commit `e7b355d`.
      S3DF seed, the S3DF seed without NanoAOD, and a NERSC seed. The line format is strict: single spaces, no blank or `#` lines.
    - Check, because nothing on Perlmutter could:
      - `condor_submit -dry-run` with lxplus's HTCondor: one job per line, with the whole comma-separated seed list in `Args` (true for HTCondor
-       24.0.7), and the "submitted to cluster N." line that `submit.sh` reads the cluster id from;
+       24.0.7, and for the 25.0.14 that lxplus runs), and the "submitted to cluster N." line that `submit.sh` reads the cluster id from;
      - that HTCondor transfers `launch.sh` from the clone and starts it in the job's scratch directory, where it finds the one `code-<commit>.tar.gz`,
        and that the job log's `[job] code commit=` line names the commit submitted;
      - that the job, submitted from AFS through the default schedds, writes its logs to AFS and, through `MY.SendCredential`, its outputs to
