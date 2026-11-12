@@ -8,7 +8,7 @@ Task specs: `specs/`. Rules every implementer and reviewer follows: `specs/READM
 | | Content | Status |
 |---|---|---|
 | **M1** | Readers, key map, link resolver, pairing manifest, event-level Parquet on the test files; all tests green. Report: design note (`DESIGN_NOTE_M1.md`), events/s per core, size per event with and without pile-up candidates | **done 2026-11-08, reported** |
-| M2 | Jets first (`DECISIONS.md`, D16): common truth jets, jet-level paired table, its padded h5 export, physics closure. Then truth MET and hard-process record, particle-level tables, optional METMaker step, truth-matching module | jet level done 2026-11-08 and reported; that level over the production done 2026-11-12 and reported (`RUN_prod100k_v1.md`); the rest waits for the lead |
+| M2 | Jets first (`DECISIONS.md`, D16): common truth jets, jet-level paired table, its padded h5 export, physics closure. Then truth MET and hard-process record, particle-level tables, optional METMaker step, truth-matching module | jet level done 2026-11-08 and reported; that level over both productions done and reported (`RUN_prod100k_v1.md`, `RUN_prod_v2.md`); the rest waits for the lead |
 | M3 | Loaders (paired and unpaired), tensor export beyond the jet h5 (D18), docs with the 20-line example | not started |
 | M4 | Batch submission, scale test on full `prod100k_v1` tt̄, size and runtime table | not started |
 
@@ -55,7 +55,7 @@ The run happens at CERN on HTCondor, reading EOS in place (D29); T18 is done by 
 | T17 | 2 | Batch submission on HTCondor at CERN, reading EOS in place | T16 | merged (07b6090) |
 | T18 | 3 | Run on lxplus, validate, size and runtime table (handoff) | T17 | done 2026-11-12 at 812e239, reported (`RUN_prod100k_v1.md`) |
 | T19 | 4 | Sample configs for `prod_v2`; `make_jobs.py --production` (D31) | T18 | merged (5e77d5c) |
-| T20 | 5 | Run `prod_v2` on lxplus, validate, size and runtime table | T19 | running |
+| T20 | 5 | Run `prod_v2` on lxplus, validate, size and runtime table | T19 | done 2026-11-13 at 967efd2, reported (`RUN_prod_v2.md`) |
 
 ## Moved out of M1 on purpose
 
