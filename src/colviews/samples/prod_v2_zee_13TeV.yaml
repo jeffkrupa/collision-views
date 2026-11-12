@@ -1,0 +1,9 @@
+name: prod_v2_zee_13TeV    # must equal the file name; names the output directory
+sample: zee_13TeV
+production: prod_v2
+seed_directory: "seed{seed}"
+provenance_file: PROVENANCE
+sources:
+  hepmc3: gen/events.hepmc3.gz
+  atlas_physlite: atlas/DAOD_PHYSLITE.out.pool.root
+  cms_nano: cms/step6_nano.root
