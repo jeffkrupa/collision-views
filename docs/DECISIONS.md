@@ -310,3 +310,12 @@ later task.
 
 **On lxplus the suite needs a copy of the test seed alone in its directory** (`specs/README.md`), as on Perlmutter: some tests convert every seed in
 the test seed's parent directory, which on EOS is the whole production sample.
+
+## Made after the production run (2026-11-12)
+
+**D31. The second production, `prod_v2`, is run the same way, as samples of its own.** Lead's decision. `/eos/project/o/open-collider-sim/run2/prod_v2/`
+holds a second production of the same seven cards: 5,000 seeds of 100 events, made at `multidetector-dataset` commit `af607a5` on 2026-11-09 and 10,
+with seed numbers continuing those of `prod100k_v1` (tt̄ `seed1002501` to `seed1005000`). On 2026-11-12 every seed had all five inputs, none empty, and
+its NanoAOD has the `Track_*` and `PFCluster*` branches. Its samples are `prod_v2_<card>` (T19), so that the outputs record `colviews.production =
+prod_v2` and go to `<out>/prod_v2_<card>/`, next to `prod100k_v1`'s in the same `<out>`. The MET φ of D30 stays as it is: 1 to 2 float32 ulp (at most
+4.8e-7 rad) is acceptable to the lead.
