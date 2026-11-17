@@ -302,12 +302,14 @@ def _codes_to_nan(columns: Mapping[str, ak.Array]) -> dict[str, ak.Array]:
 
     cssk_eta and cssk_phi of a neutral flow element the constituent subtraction removed entirely (CSWeight 0) are stored
     as 0; one removed only by SoftKiller keeps its direction. x, y, z of the dummy vertex (vertexType 0) are a copy of
-    the primary vertex, or of the beam spot in an event without one. `raw` is left as stored.
+    the primary vertex, or of the beam spot in an event without one. The quark-gluon tagger's qg_tracks_width and
+    qg_tracks_c1 of a jet with no tracks (qg_n_tracks 0) are stored as -1. `raw` is left as stored.
     """
-    neutral, vertex = columns["flow_element_neutral"], columns["vertex"]
+    neutral, vertex, jet = columns["flow_element_neutral"], columns["vertex"], columns["jet"]
     return {
         "flow_element_neutral": _nan_where(neutral, neutral.cssk_cs_weight == 0, ("cssk_eta", "cssk_phi")),
         "vertex": _nan_where(vertex, vertex.vertex_type == _DUMMY_VERTEX, ("x", "y", "z")),
+        "jet": _nan_where(jet, jet.qg_n_tracks == 0, ("qg_tracks_width", "qg_tracks_c1")),
     }
 
 

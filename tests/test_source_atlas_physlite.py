@@ -333,6 +333,50 @@ def test_gn2v00_scores_equal_the_raw_branches_for_every_jet(events: ak.Array, tr
     assert triples.most_common(1)[0][1] == 118
 
 
+JET_TAGGER_BRANCHES = {
+    "f_jvt": "DFCommonJets_fJvt",
+    "qg_n_tracks": "DFCommonJets_QGTagger_NTracks",
+    "qg_tracks_width": "DFCommonJets_QGTagger_TracksWidth",
+    "qg_tracks_c1": "DFCommonJets_QGTagger_TracksC1",
+}
+
+
+def test_quark_gluon_track_variables_are_nan_exactly_for_the_jets_with_no_tracks(
+    events: ak.Array, tree: uproot.TTree
+) -> None:
+    """Keyed on qg_n_tracks == 0, the flag, not on the value; the file stores -1 there and no other negative value."""
+
+    def stored_and_canonical(field: str) -> tuple[np.ndarray, np.ndarray]:
+        stored = raw(tree, f"AnalysisJetsAuxDyn.{JET_TAGGER_BRANCHES[field]}")
+        return ak.to_numpy(ak.flatten(stored)), ak.to_numpy(ak.flatten(events.jet[field]))
+
+    stored_n_tracks, n_tracks = stored_and_canonical("qg_n_tracks")
+    no_tracks = n_tracks == 0
+    assert len(no_tracks) == 862
+    assert no_tracks.sum() == 128
+    assert np.array_equal(n_tracks, stored_n_tracks)
+    for field in ("qg_tracks_width", "qg_tracks_c1"):
+        stored, values = stored_and_canonical(field)
+        assert np.array_equal(np.isnan(values), no_tracks), field
+        assert np.all(stored[no_tracks] == -1), field  # the code that NaN replaces
+        assert np.all(values[~no_tracks] >= 0), field
+        assert np.array_equal(values[~no_tracks], stored[~no_tracks]), field
+        assert values.dtype == np.float32, field
+    assert n_tracks.dtype == np.int32
+
+
+def test_forward_jvt_is_kept_as_stored_including_its_zeros(events: ak.Array, tree: uproot.TTree) -> None:
+    """0 is the value of fJvt for most central jets, not a code."""
+    f_jvt = ak.to_numpy(ak.flatten(events.jet.f_jvt))
+    assert not np.isnan(f_jvt).any()
+    assert np.count_nonzero(f_jvt == 0) == 787
+    assert np.array_equal(f_jvt, ak.to_numpy(ak.flatten(raw(tree, "AnalysisJetsAuxDyn.DFCommonJets_fJvt"))))
+
+
+def test_jet_tagger_fields_are_not_in_raw(events: ak.Array) -> None:
+    assert set(JET_TAGGER_BRANCHES.values()) & set(ak.fields(events.jet.raw)) == set()
+
+
 def test_no_charged_flow_element_above_100_gev(events: ak.Array) -> None:
     assert ak.max(events.flow_element_charged.pt) < 100
 

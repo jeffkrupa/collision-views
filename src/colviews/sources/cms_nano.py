@@ -30,6 +30,19 @@ _NO_VALUE_WHERE_NEGATIVE = {
     **{f"pf_cluster_{layer}": ("corrected_energy", ("corrected_energy",)) for layer in ("ecal", "hcal", "hf", "ho")},
 }
 
+# Canonical floats that hold their own code for "no value" (docs/DECISIONS.md, D14): jet taggers with no output for the
+# jet. Collection -> {field: the code}; the field becomes NaN where it equals the code, and keeps any other value.
+_NO_VALUE_CODES = {
+    "jet": {
+        "btag_csv_v2": -10,
+        "btag_deep_b": -1,
+        "btag_deep_cvb": -1,
+        "btag_deep_cvl": -1,
+        "qgl": -1,
+        "pu_id_disc": -2,
+    },
+}
+
 
 def _counted_collections(all_branches: Sequence[str]) -> set[str]:
     """Names C with a counter branch n<C> and a member C_<x>, or an array branch named C itself (PSWeight)."""
@@ -89,8 +102,9 @@ def read_events(path: str, schema: SourceSchema, step_size: int) -> Iterator[ak.
     A canonical float with no value is NaN, in place of the file's code (docs/DECISIONS.md, D14): pf_candidate d0,
     d0_err, dz, dz_err, trk_pt, trk_eta, trk_phi, trk_p, trk_chi2 and vtx_chi2 where the raw d0Err is negative (no track
     details); low_pt_electron.conv_vtx_radius, fat_jet.msoftdrop and the pf_cluster corrected_energy where the raw value
-    is negative; gen_part eta and phi where pt == 0 (the incoming partons, which have no direction). Integer fields and
-    `raw` keep the file's values.
+    is negative; the jet taggers btag_csv_v2, btag_deep_b, btag_deep_cvb, btag_deep_cvl, qgl and pu_id_disc where the
+    value is the tagger's own code (_NO_VALUE_CODES); gen_part eta and phi where pt == 0 (the incoming partons, which
+    have no direction). Integer fields and `raw` keep the file's values.
 
     A collection the file does not store has no object in any event and keeps its columns. A link into one stays
     unresolved: -1 for each row of its table, or an empty list per jet if the table went with its target.
@@ -112,6 +126,9 @@ def read_events(path: str, schema: SourceSchema, step_size: int) -> Iterator[ak.
     for events, tables in iterate_tree(path, schema, step_size, member_branches, table_columns):
         for name, (flag, fields) in _NO_VALUE_WHERE_NEGATIVE.items():
             events[name] = _no_value_to_nan(events[name], events[name][flag] < 0, fields)
+        for name, codes in _NO_VALUE_CODES.items():
+            for field, code in codes.items():
+                events[name] = _no_value_to_nan(events[name], events[name][field] == code, (field,))
         # With pt == 0 the stored eta is ROOT's flag for rho = 0, and phi is 0 (docs/DECISIONS.md, D14).
         events["gen_part"] = _no_value_to_nan(events["gen_part"], events["gen_part"].pt == 0, ("eta", "phi"))
         no_rows = empty_lists(len(events), "int32")

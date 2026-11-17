@@ -107,6 +107,12 @@ collections:
       mass: {branch: m, unit: energy}
       constit_scale_pt: {branch: JetConstitScaleMomentum_pt, unit: energy}
       jvt_pass: {branch: NNJvtPass, unit: none, type: int8}
+      f_jvt: {branch: DFCommonJets_fJvt, unit: none}  # forward JVT; 0 for most central jets, which is its value
+      # The track variables of the quark-gluon tagger. qg_tracks_width and qg_tracks_c1 are NaN for a jet with no
+      # tracks, qg_n_tracks == 0 (file: -1).
+      qg_n_tracks: {branch: DFCommonJets_QGTagger_NTracks, unit: none, type: int32}
+      qg_tracks_width: {branch: DFCommonJets_QGTagger_TracksWidth, unit: none}
+      qg_tracks_c1: {branch: DFCommonJets_QGTagger_TracksC1, unit: none}
     links:
       constituent:  # the CHSG jet-finder inputs, index-aligned with the Global flow elements (docs/DECISIONS.md, D5)
         kind: element_link_list
