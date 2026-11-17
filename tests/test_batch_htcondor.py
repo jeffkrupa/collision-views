@@ -191,11 +191,20 @@ def test_make_jobs_lists_prod_v2_as_prod100k_v1_under_its_own_sample_names(input
     assert prod_v2.stdout.splitlines() == ["prod_v2_" + line.removeprefix("prod100k_v1_") for line in lines]
 
 
+def test_make_jobs_lists_prod10M_as_the_ttbar_13TeV_of_prod_v2_under_its_own_sample_name(input_root, tmp_path):
+    """prod10M has the tt̄ card alone, so on one input root its job list is prod_v2's tt̄ lines under its own name."""
+    prod_v2, prod10M = _make_jobs(tmp_path, "prod_v2"), _make_jobs(tmp_path, "prod10M")
+    assert prod_v2.returncode == prod10M.returncode == 0, prod10M.stderr
+    ttbar = [line for line in prod_v2.stdout.splitlines() if line.startswith("prod_v2_ttbar_13TeV ")]
+    assert ttbar
+    assert prod10M.stdout.splitlines() == ["prod10M_" + line.removeprefix("prod_v2_") for line in ttbar]
+
+
 def test_make_jobs_rejects_a_production_without_configs_naming_those_with(input_root, tmp_path):
     result = _make_jobs(tmp_path, "no_such_production")
     assert result.returncode == 2
     assert result.stdout == ""
-    for production in ("no_such_production", "prod100k_v1", "prod_v2"):
+    for production in ("no_such_production", "prod100k_v1", "prod_v2", "prod10M"):
         assert production in result.stderr
 
 

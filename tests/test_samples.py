@@ -76,6 +76,12 @@ def test_each_prod_v2_sample_is_that_of_prod100k_v1_under_its_own_name_and_produ
     assert prod_v2 == replace(load_sample(f"prod100k_v1_{card}"), name=f"prod_v2_{card}", production="prod_v2")
 
 
+def test_the_prod10M_sample_is_the_ttbar_13TeV_of_prod_v2_under_its_own_name_and_production():
+    prod10M = load_sample("prod10M_ttbar_13TeV")
+    assert prod10M.production == "prod10M"
+    assert prod10M == replace(load_sample("prod_v2_ttbar_13TeV"), name="prod10M_ttbar_13TeV", production="prod10M")
+
+
 def test_unknown_sample_raises():
     with pytest.raises(FileNotFoundError):
         load_sample("no_such_sample")
