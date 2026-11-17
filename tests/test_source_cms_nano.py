@@ -231,12 +231,21 @@ def test_a_tagger_is_nan_exactly_where_it_stores_its_code(
     assert ak.flatten(events.jet[field]).layout.dtype == np.float32
 
 
-def test_the_pile_up_discriminant_code_is_nan_in_a_written_file(tmp_path, schema: SourceSchema) -> None:
-    """No jet of the test seed stores -2, so a one-event file with three jets holds it; -1 is a value, the edge of the
-    discriminant's range. Every collection but the jets is absent from the file."""
+# A written file's jets, as stored -> as read: NaN only where a value equals its field's code, not where it is negative.
+WRITTEN_TAGGERS = {
+    ("puIdDisc", "pu_id_disc"): ([-2.0, -1.0, 0.5], [np.nan, -1.0, 0.5]),  # -1: the edge of the discriminant's range
+    ("btagCSVV2", "btag_csv_v2"): ([-10.0, -1.0, 0.5], [np.nan, -1.0, 0.5]),  # -1: another tagger's code
+    ("btagDeepB", "btag_deep_b"): ([-1.0, -0.5, 0.3], [np.nan, -0.5, 0.3]),
+}
+
+
+def test_a_tagger_is_nan_only_where_it_equals_its_code_in_a_written_file(tmp_path, schema: SourceSchema) -> None:
+    """No jet of the test seed stores -2 in puIdDisc, nor a negative CSVv2 or DeepCSV score other than the code, so a
+    one-event file with three jets holds them. Every collection but the jets is absent from the file."""
     jet_fields = next(collection for collection in schema.collections if collection.name == "jet").fields
     jets = {field.branch: ak.values_astype(ak.Array([[0.5, 0.5, 0.5]]), field.type) for field in jet_fields}
-    jets["puIdDisc"] = ak.values_astype(ak.Array([[-2.0, -1.0, 0.5]]), np.float32)
+    for (branch, _), (stored, _) in WRITTEN_TAGGERS.items():
+        jets[branch] = ak.values_astype(ak.Array([stored]), np.float32)
     data = {"event": np.array([1], dtype=np.uint64), "Jet": ak.zip(jets)}
     data |= {field.branch: np.zeros(1, dtype=np.float32) for field in schema.event.fields}
     path = tmp_path / "nano.root"
@@ -245,7 +254,8 @@ def test_the_pile_up_discriminant_code_is_nan_in_a_written_file(tmp_path, schema
         file.mktree("Events", types)
         file["Events"].extend(data)
     events = next(read_events(str(path), schema, step_size=10))
-    assert to_float64(events.jet.pu_id_disc).tolist() == pytest.approx([np.nan, -1.0, 0.5], nan_ok=True)
+    for (_, field), (_, expected) in WRITTEN_TAGGERS.items():
+        assert to_float64(events.jet[field]).tolist() == pytest.approx(expected, nan_ok=True), field
 
 
 def test_the_three_deep_csv_scores_have_no_value_on_the_same_jets(events: ak.Array) -> None:

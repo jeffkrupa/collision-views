@@ -11,6 +11,7 @@ import uproot
 
 from colviews.schema import SourceSchema, load_schema, parse_schema
 from colviews.sources.atlas_physlite import (
+    _codes_to_nan,
     _first_or_nan,
     _met_term,
     _shallow_copy_columns,
@@ -363,6 +364,36 @@ def test_quark_gluon_track_variables_are_nan_exactly_for_the_jets_with_no_tracks
         assert np.array_equal(values[~no_tracks], stored[~no_tracks]), field
         assert values.dtype == np.float32, field
     assert n_tracks.dtype == np.int32
+
+
+def test_quark_gluon_track_variables_follow_the_track_count_not_their_value() -> None:
+    """On the test seed "no tracks" and "stored -1" are the same 128 jets, so made-up jets tell the rules apart: one
+    with no tracks and a stored value, and one with tracks and a stored -1."""
+
+    def per_object(values: list, dtype: type) -> ak.Array:
+        return ak.values_astype(ak.Array([values]), dtype)
+
+    columns = {
+        "jet": ak.zip(
+            {
+                "qg_n_tracks": per_object([0, 3], np.int32),
+                "qg_tracks_width": per_object([0.5, -1.0], np.float32),
+                "qg_tracks_c1": per_object([0.2, -1.0], np.float32),
+            },
+            depth_limit=2,
+        ),
+        "flow_element_neutral": ak.zip(
+            {name: per_object([1.0], np.float32) for name in ("cssk_cs_weight", "cssk_eta", "cssk_phi")}, depth_limit=2
+        ),
+        "vertex": ak.zip(
+            {"vertex_type": per_object([1], np.int32), **{name: per_object([0.0], np.float32) for name in "xyz"}},
+            depth_limit=2,
+        ),
+    }
+    jet = _codes_to_nan(columns)["jet"]
+    for field in ("qg_tracks_width", "qg_tracks_c1"):
+        assert ak.to_list(ak.flatten(jet[field])) == pytest.approx([np.nan, -1.0], nan_ok=True), field
+    assert ak.to_list(jet.qg_n_tracks) == [[0, 3]]
 
 
 def test_forward_jvt_is_kept_as_stored_including_its_zeros(events: ak.Array, tree: uproot.TTree) -> None:

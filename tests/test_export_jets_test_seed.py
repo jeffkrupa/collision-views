@@ -200,9 +200,12 @@ NEW_JET_FEATURES = {
         "btag_deep_flav_cvb", "btag_deep_flav_cvl", "btag_deep_flav_qg", "qgl", "pu_id_disc",
     ),
 }  # fmt: skip
+# Of the file's rows, how many have no value (`_valid` False) in each nullable jet feature.
 NULLABLE_JET_FEATURES = {
-    "atlas_physlite": {"qg_tracks_width", "qg_tracks_c1"},
-    "cms_nano": {"btag_csv_v2", "btag_deep_b", "btag_deep_cvb", "btag_deep_cvl", "qgl", "pu_id_disc"},
+    "atlas_physlite": {"qg_tracks_width": 71, "qg_tracks_c1": 71},
+    "cms_nano": {
+        "btag_csv_v2": 94, "btag_deep_b": 112, "btag_deep_cvb": 112, "btag_deep_cvl": 112, "qgl": 41, "pu_id_disc": 0,
+    },  # fmt: skip
 }
 
 
@@ -212,7 +215,7 @@ def test_tagger_features_have_valid_flags_exactly_for_the_nullable_ones(file, ro
     and it is False exactly where the jet view holds NaN."""
     jet = file[side]["jet"]
     assert set(NEW_JET_FEATURES[side]) <= set(jet)
-    assert CONFIG.sides[side].nullable == NULLABLE_JET_FEATURES[side]
+    assert CONFIG.sides[side].nullable == set(NULLABLE_JET_FEATURES[side])
     valid_flags = {name for name in jet if name.endswith("_valid")}
     assert valid_flags == {f"{name}_valid" for name in NULLABLE_JET_FEATURES[side]}
     parquet_rows = _parquet_row_of_file_row(file, rows, side)
@@ -223,7 +226,7 @@ def test_tagger_features_have_valid_flags_exactly_for_the_nullable_ones(file, ro
         else:
             assert not np.isnan(values.astype(np.float64)).any(), name
     n_no_value = {name: np.count_nonzero(~jet[f"{name}_valid"][()]) for name in NULLABLE_JET_FEATURES[side]}
-    assert sum(n_no_value.values()) > 0, n_no_value  # the codes are present on the test seed
+    assert n_no_value == NULLABLE_JET_FEATURES[side]
 
 
 def test_cms_secondary_vertices_are_padded_to_20_with_their_position_relative_to_the_primary_vertex(file, rows):
