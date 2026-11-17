@@ -306,7 +306,15 @@ collections:
       dlen_sig: {branch: dlenSig, unit: none}
       dxy: {branch: dxy, unit: length}
       dxy_sig: {branch: dxySig, unit: none}
+      # The angle between the vertex momentum and PV - SV, despite the branch title "acos(p_SV * (SV - PV))": pi minus
+      # the pointing angle, so near pi for a vertex that points back to the PV. Kept as stored, in steps of about 2 mrad
+      # (2^-9 rad) near pi. On the test seed acos(p.(SV - PV)), from x, y, z, PV_x/y/z, pt, eta and phi, lies in
+      # [0.0002, 0.255], and the stored value is pi minus it to within 1.95e-3.
       p_angle: {branch: pAngle, unit: none}
+      # chi2 / ndof of the adaptive vertex fit, and its ndof = 2 sum(w) - 3, sum(w) the sum of its track weights; both
+      # kept as stored. ndof is not an integer, and it is negative when sum(w) < 1.5 (2 of 219 test-seed vertices, both
+      # with 2 tracks); it can also exceed 2 n_tracks - 3 (5 of 219), so n_tracks does not bound it. chi2 is negative
+      # where ndof is, and grows large as ndof nears 0 (-542 on the test seed).
       chi2: {branch: chi2, unit: none}
       ndof: {branch: ndof, unit: none}
       n_tracks: {branch: ntracks, unit: none, type: uint8}
