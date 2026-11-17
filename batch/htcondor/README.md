@@ -12,9 +12,9 @@ On lxplus, in bash:
    lacks, has at another version, or (pyarrow) has without zstd, and writes `batch/htcondor/overlay.tar.gz`.
 3. `export COLVIEWS_OVERLAY=$PWD/batch/htcondor/overlay OUT=<out>`, then `source batch/htcondor/env.sh`. It fails,
    naming the package, if a pin does not import at its version.
-4. `mkdir -p "$OUT/_batch"`, then, with `<production>` the production to run, `prod100k_v1` or `prod_v2`,
+4. `mkdir -p "$OUT/_batch"`, then, with `<production>` the production to run, `prod100k_v1`, `prod_v2` or `prod10M`,
    `python3 batch/htcondor/make_jobs.py --production <production> --input-root /eos/project/o/open-collider-sim/run2/<production> > "$OUT/_batch/jobs-<production>.txt"`.
-   One line per job; `--chunk` sets the seeds per job (default 50). One `<out>` holds the samples of both productions,
+   One line per job; `--chunk` sets the seeds per job (default 50). One `<out>` holds the samples of every production,
    which share `$OUT/_batch/`: submission records are named by cluster, and `check_submitted.py` selects by sample name.
 5. `batch/htcondor/submit.sh "$OUT/_batch/jobs-<production>.txt" "$OUT" batch/htcondor/logs`. It checks the job list, ships
    `HEAD` as `batch/htcondor/code-<commit>.tar.gz` (kept, so that idle jobs keep their code after a later submission;
