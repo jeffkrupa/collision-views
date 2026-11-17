@@ -332,3 +332,9 @@ track variables of the quark-gluon tagger (`DFCommonJets_QGTagger_{NTracks,Track
 The codes these fields store for "no value" (CSVv2 −10; DeepCSV and `qgl` −1; `puIdDisc` −2; the ATLAS track width and C1 −1 in jets with no
 tracks) become NaN by D14, with `_valid` flags in the export. To be in place before the `prod10M` run; the existing productions keep their files
 until the lead asks for a rebuild.
+
+**D33. The third production, `prod10M`, is run the same way, as samples of its own, once its copy to EOS is complete.** Lead's decision. It is
+under `/eos/project/o/open-collider-sim/run2/prod10M/<card>/seed<N>/`, tt̄ only so far (`ttbar_13TeV`, seeds from `seed2000001`), made at
+`multidetector-dataset` commit `8e75e79` with 100 events per seed and the same five inputs per seed directory. On 2026-11-17 the ATLAS and CMS files
+were copied first and `gen/` and `PROVENANCE` followed. Its sample is `prod10M_ttbar_13TeV`, so its outputs record `colviews.production = prod10M`
+and go to `<out>/prod10M_ttbar_13TeV/`. The run uses T21's contents (D32).
