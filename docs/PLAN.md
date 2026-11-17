@@ -57,7 +57,7 @@ The run happens at CERN on HTCondor, reading EOS in place (D29); T18 is done by 
 | T19 | 4 | Sample configs for `prod_v2`; `make_jobs.py --production` (D31) | T18 | merged (5e77d5c) |
 | T20 | 5 | Run `prod_v2` on lxplus, validate, size and runtime table | T19 | done 2026-11-13 at 967efd2, reported (`RUN_prod_v2.md`) |
 | T21 | 6 | CMS secondary vertices in the jet lists; every stored tagger in the jet record and export (D32) | T20 | merged (3d8cf9e) |
-| T22 | 7 | Sample config for `prod10M` tt̄ (D33) | T21 | specified |
+| T22 | 7 | Sample config for `prod10M` tt̄ (D33) | T21 | merged (1bf1d9b) |
 
 ## Moved out of M1 on purpose
 
