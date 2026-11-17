@@ -319,3 +319,16 @@ with seed numbers continuing those of `prod100k_v1` (tt̄ `seed1002501` to `seed
 its NanoAOD has the `Track_*` and `PFCluster*` branches. Its samples are `prod_v2_<card>` (T19), so that the outputs record `colviews.production =
 prod_v2` and go to `<out>/prod_v2_<card>/`, next to `prod100k_v1`'s in the same `<out>`. The MET φ of D30 stays as it is: 1 to 2 float32 ulp (at most
 4.8e-7 rad) is acceptable to the lead.
+
+## Made before the `prod10M` run (2026-11-17)
+
+**D32. CMS secondary vertices join the jet lists, and every tagger the two formats store joins the jet record.** Lead's decision, closing a gap
+in D17, which never listed secondary vertices. CMS NanoAOD's `SV` collection (the inclusive vertex finder; on the test seed 219 vertices, 206 within
+ΔR < 0.4 of a CMS jet) has no link to jets, so it is a ΔR list like CMS `track` and `PFCluster`, by the vertex's stored η, φ (the direction of its
+momentum). ATLAS PHYSLITE has no secondary-vertex container (its `BTagging_AntiKt4EMPFlow` keeps only the GN2v00 and DL1dv01 scores), so ATLAS has
+no such list; GN2 itself uses tracks only. The taggers: CMS DeepJet (`btagDeepFlav{B,CvB,CvL,QG}`), DeepCSV (`btagDeep{B,CvB,CvL}`), CSVv2,
+the quark-gluon likelihood `qgl` and the pile-up ID (`puIdDisc`, `puId`), which T5 had left in `raw` and T12 out of the export; ATLAS `fJvt` and the
+track variables of the quark-gluon tagger (`DFCommonJets_QGTagger_{NTracks,TracksWidth,TracksC1}`), next to GN2, DL1d and NNJvt, already exported.
+The codes these fields store for "no value" (CSVv2 −10; DeepCSV and `qgl` −1; `puIdDisc` −2; the ATLAS track width and C1 −1 in jets with no
+tracks) become NaN by D14, with `_valid` flags in the export. To be in place before the `prod10M` run; the existing productions keep their files
+until the lead asks for a rebuild.
