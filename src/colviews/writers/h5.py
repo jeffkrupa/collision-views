@@ -56,10 +56,11 @@ class MissingFeatureError(ValueError):
 
 @dataclass(frozen=True)
 class Shifted:
-    """A float32 feature of a member list: value + add - event.<subtract_event>, from its jet row's event record."""
+    """A float32 feature of a member list: value + add - event.<subtract_event>, from its jet row's event record, or
+    value - event.<subtract_event> when `add` is None."""
 
     value: str  # a member feature
-    add: str  # a member feature, in the units of `value`
+    add: str | None  # a member feature, in the units of `value`; None adds nothing
     subtract_event: str  # a field of the row's event record, in the units of `value`
 
 
@@ -115,7 +116,7 @@ def _parse_member_list(block: Mapping[str, Any]) -> MemberListExport:
         features=tuple(block["features"]),
         nullable=frozenset(block.get("nullable", ())),
         shifted={
-            name: Shifted(entry["value"], entry["add"], entry["subtract_event"])
+            name: Shifted(entry["value"], entry.get("add"), entry["subtract_event"])
             for name, entry in block.get("shifted", {}).items()
         },
         significances={
@@ -228,14 +229,16 @@ def _float64(column: ak.Array) -> np.ndarray:
 
 
 def _shifted(rows: ak.Array, members: ak.Array, entry: Shifted, where: str) -> np.ndarray:
-    """value + add - event.<subtract_event> of every member, float64, in ak.flatten order; NaN if any input has none.
+    """value + add - event.<subtract_event> of every member (without `add`, value - event.<subtract_event>), float64, in
+    ak.flatten order; NaN if any input has none.
 
     rows: one per jet, each with its `event` record; members: var * record, the list of those rows.
     """
     value = _float64(ak.flatten(_column(members, entry.value, where)))
-    add = _float64(ak.flatten(_column(members, entry.add, where)))
+    if entry.add is not None:
+        value = value + _float64(ak.flatten(_column(members, entry.add, where)))
     of_event = _float64(_column(rows, f"event.{entry.subtract_event}", where))
-    return value + add - np.repeat(of_event, ak.to_numpy(ak.num(members)))
+    return value - np.repeat(of_event, ak.to_numpy(ak.num(members)))
 
 
 def _significance(
