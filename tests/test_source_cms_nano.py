@@ -61,6 +61,21 @@ NO_VALUE_CASES = [
     ("pf_cluster_ho", "PFClusterHO_correctedEnergy", ("corrected_energy",), 297),
 ]
 
+# The jet taggers, which store their own code for "no value" (docs/DECISIONS.md, D14, D32): (canonical field, raw
+# branch, the code or None, how many of the 770 jets of the test seed hold it).
+TAGGER_CASES = [
+    ("btag_csv_v2", "Jet_btagCSVV2", -10, 155),
+    ("btag_deep_b", "Jet_btagDeepB", -1, 192),
+    ("btag_deep_cvb", "Jet_btagDeepCvB", -1, 192),
+    ("btag_deep_cvl", "Jet_btagDeepCvL", -1, 192),
+    ("btag_deep_flav_b", "Jet_btagDeepFlavB", None, 0),
+    ("btag_deep_flav_cvb", "Jet_btagDeepFlavCvB", None, 0),
+    ("btag_deep_flav_cvl", "Jet_btagDeepFlavCvL", None, 0),
+    ("btag_deep_flav_qg", "Jet_btagDeepFlavQG", None, 0),
+    ("qgl", "Jet_qgl", -1, 167),
+    ("pu_id_disc", "Jet_puIdDisc", -2, 0),  # -2 is seen in 18 of 15,586 jets of 20 prod_v2 ttbar seeds
+]
+
 
 @pytest.fixture(scope="module")
 def nano_path(testdata) -> str:
@@ -172,6 +187,7 @@ def test_every_canonical_field_follows_its_declared_unit(
     factors = {"length": CM_TO_MM, "energy": 1.0, None: 1.0}
     may_be_nan = {(collection, field) for collection, _, fields, _ in NO_VALUE_CASES for field in fields}
     may_be_nan |= {("gen_part", "eta"), ("gen_part", "phi")}
+    may_be_nan |= {("jet", field) for field, _, code, _ in TAGGER_CASES if code is not None}
     records = [(events.event, schema.event, "")]
     records += [(events[collection.name], collection, f"{collection.container}_") for collection in schema.collections]
     wrong = []
@@ -200,6 +216,72 @@ def test_no_value_codes_are_nan_on_exactly_the_flagged_objects(
     for field in fields:
         assert np.array_equal(np.isnan(to_float64(events[collection][field])), no_value), field
         assert ak.flatten(events[collection][field]).layout.dtype == np.float32, field
+
+
+@pytest.mark.parametrize("field, branch, code, n_no_value", TAGGER_CASES)
+def test_a_tagger_is_nan_exactly_where_it_stores_its_code(
+    events: ak.Array, raw: dict[str, ak.Array], field: str, branch: str, code: int | None, n_no_value: int
+) -> None:
+    canonical, stored = to_float64(events.jet[field]), to_float64(raw[branch])
+    no_value = stored == code if code is not None else np.zeros(len(stored), dtype=bool)
+    assert len(canonical) == 770
+    assert np.isnan(canonical).sum() == no_value.sum() == n_no_value
+    assert np.array_equal(np.isnan(canonical), no_value)
+    assert np.array_equal(canonical[~no_value], stored[~no_value])
+    assert ak.flatten(events.jet[field]).layout.dtype == np.float32
+
+
+# A written file's jets, as stored -> as read: NaN only where a value equals its field's code, not where it is negative.
+WRITTEN_TAGGERS = {
+    ("puIdDisc", "pu_id_disc"): ([-2.0, -1.0, 0.5], [np.nan, -1.0, 0.5]),  # -1: the edge of the discriminant's range
+    ("btagCSVV2", "btag_csv_v2"): ([-10.0, -1.0, 0.5], [np.nan, -1.0, 0.5]),  # -1: another tagger's code
+    ("btagDeepB", "btag_deep_b"): ([-1.0, -0.5, 0.3], [np.nan, -0.5, 0.3]),
+}
+
+
+def test_a_tagger_is_nan_only_where_it_equals_its_code_in_a_written_file(tmp_path, schema: SourceSchema) -> None:
+    """No jet of the test seed stores -2 in puIdDisc, nor a negative CSVv2 or DeepCSV score other than the code, so a
+    one-event file with three jets holds them. Every collection but the jets is absent from the file."""
+    jet_fields = next(collection for collection in schema.collections if collection.name == "jet").fields
+    jets = {field.branch: ak.values_astype(ak.Array([[0.5, 0.5, 0.5]]), field.type) for field in jet_fields}
+    for (branch, _), (stored, _) in WRITTEN_TAGGERS.items():
+        jets[branch] = ak.values_astype(ak.Array([stored]), np.float32)
+    data = {"event": np.array([1], dtype=np.uint64), "Jet": ak.zip(jets)}
+    data |= {field.branch: np.zeros(1, dtype=np.float32) for field in schema.event.fields}
+    path = tmp_path / "nano.root"
+    with uproot.recreate(path) as file:
+        types = {name: column.type if isinstance(column, ak.Array) else column.dtype for name, column in data.items()}
+        file.mktree("Events", types)
+        file["Events"].extend(data)
+    events = next(read_events(str(path), schema, step_size=10))
+    for (_, field), (_, expected) in WRITTEN_TAGGERS.items():
+        assert to_float64(events.jet[field]).tolist() == pytest.approx(expected, nan_ok=True), field
+
+
+def test_the_three_deep_csv_scores_have_no_value_on_the_same_jets(events: ak.Array) -> None:
+    no_value = np.isnan(to_float64(events.jet.btag_deep_b))
+    assert no_value.sum() == 192
+    for field in ("btag_deep_cvb", "btag_deep_cvl"):
+        assert np.array_equal(np.isnan(to_float64(events.jet[field])), no_value), field
+
+
+def test_tagger_values_lie_in_their_ranges_and_none_stays_in_raw(events: ak.Array) -> None:
+    """With the codes gone, no score is negative: what is left is a measurement. DeepJet scores are probabilities, and
+    the pile-up discriminant lies in [-1, 1]."""
+    jet = events.jet
+    for field, _, _, _ in TAGGER_CASES:
+        values = to_float64(jet[field])
+        values = values[~np.isnan(values)]
+        if field == "pu_id_disc":
+            assert np.all((values >= -1) & (values <= 1)), field
+            assert np.any(values < 0), field  # a negative discriminant is a value, not a code
+        else:
+            assert np.all(values >= 0), field
+        if field.startswith("btag_deep_flav_"):
+            assert np.all(values <= 1), field
+    branches = {branch.removeprefix("Jet_") for _, branch, _, _ in TAGGER_CASES}
+    assert len(branches) == 10
+    assert branches & set(ak.fields(jet.raw)) == set()
 
 
 def test_gen_part_direction_is_nan_exactly_where_pt_is_zero(events: ak.Array, raw: dict[str, ak.Array]) -> None:

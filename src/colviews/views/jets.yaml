@@ -36,3 +36,4 @@ reco:
       pf_cluster_hcal: {}
       pf_cluster_hf: {}
       pf_cluster_ho: {}
+      sv: {}  # the secondary vertices, by their own eta and phi (the direction of their momentum)

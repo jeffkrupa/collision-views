@@ -11,6 +11,7 @@ import uproot
 
 from colviews.schema import SourceSchema, load_schema, parse_schema
 from colviews.sources.atlas_physlite import (
+    _codes_to_nan,
     _first_or_nan,
     _met_term,
     _shallow_copy_columns,
@@ -331,6 +332,80 @@ def test_gn2v00_scores_equal_the_raw_branches_for_every_jet(events: ak.Array, tr
     # That includes the jets sharing one identical triple, which stay as ATLAS stored them.
     triples = Counter(zip(*(ak.to_list(ak.flatten(btagging[f"gn2v00_{name}"])) for name in ("pb", "pc", "pu"))))
     assert triples.most_common(1)[0][1] == 118
+
+
+JET_TAGGER_BRANCHES = {
+    "f_jvt": "DFCommonJets_fJvt",
+    "qg_n_tracks": "DFCommonJets_QGTagger_NTracks",
+    "qg_tracks_width": "DFCommonJets_QGTagger_TracksWidth",
+    "qg_tracks_c1": "DFCommonJets_QGTagger_TracksC1",
+}
+
+
+def test_quark_gluon_track_variables_are_nan_exactly_for_the_jets_with_no_tracks(
+    events: ak.Array, tree: uproot.TTree
+) -> None:
+    """Keyed on qg_n_tracks == 0, the flag, not on the value; the file stores -1 there and no other negative value."""
+
+    def stored_and_canonical(field: str) -> tuple[np.ndarray, np.ndarray]:
+        stored = raw(tree, f"AnalysisJetsAuxDyn.{JET_TAGGER_BRANCHES[field]}")
+        return ak.to_numpy(ak.flatten(stored)), ak.to_numpy(ak.flatten(events.jet[field]))
+
+    stored_n_tracks, n_tracks = stored_and_canonical("qg_n_tracks")
+    no_tracks = n_tracks == 0
+    assert len(no_tracks) == 862
+    assert no_tracks.sum() == 128
+    assert np.array_equal(n_tracks, stored_n_tracks)
+    for field in ("qg_tracks_width", "qg_tracks_c1"):
+        stored, values = stored_and_canonical(field)
+        assert np.array_equal(np.isnan(values), no_tracks), field
+        assert np.all(stored[no_tracks] == -1), field  # the code that NaN replaces
+        assert np.all(values[~no_tracks] >= 0), field
+        assert np.array_equal(values[~no_tracks], stored[~no_tracks]), field
+        assert values.dtype == np.float32, field
+    assert n_tracks.dtype == np.int32
+
+
+def test_quark_gluon_track_variables_follow_the_track_count_not_their_value() -> None:
+    """On the test seed "no tracks" and "stored -1" are the same 128 jets, so made-up jets tell the rules apart: one
+    with no tracks and a stored value, and one with tracks and a stored -1."""
+
+    def per_object(values: list, dtype: type) -> ak.Array:
+        return ak.values_astype(ak.Array([values]), dtype)
+
+    columns = {
+        "jet": ak.zip(
+            {
+                "qg_n_tracks": per_object([0, 3], np.int32),
+                "qg_tracks_width": per_object([0.5, -1.0], np.float32),
+                "qg_tracks_c1": per_object([0.2, -1.0], np.float32),
+            },
+            depth_limit=2,
+        ),
+        "flow_element_neutral": ak.zip(
+            {name: per_object([1.0], np.float32) for name in ("cssk_cs_weight", "cssk_eta", "cssk_phi")}, depth_limit=2
+        ),
+        "vertex": ak.zip(
+            {"vertex_type": per_object([1], np.int32), **{name: per_object([0.0], np.float32) for name in "xyz"}},
+            depth_limit=2,
+        ),
+    }
+    jet = _codes_to_nan(columns)["jet"]
+    for field in ("qg_tracks_width", "qg_tracks_c1"):
+        assert ak.to_list(ak.flatten(jet[field])) == pytest.approx([np.nan, -1.0], nan_ok=True), field
+    assert ak.to_list(jet.qg_n_tracks) == [[0, 3]]
+
+
+def test_forward_jvt_is_kept_as_stored_including_its_zeros(events: ak.Array, tree: uproot.TTree) -> None:
+    """0 is the value of fJvt for most central jets, not a code."""
+    f_jvt = ak.to_numpy(ak.flatten(events.jet.f_jvt))
+    assert not np.isnan(f_jvt).any()
+    assert np.count_nonzero(f_jvt == 0) == 787
+    assert np.array_equal(f_jvt, ak.to_numpy(ak.flatten(raw(tree, "AnalysisJetsAuxDyn.DFCommonJets_fJvt"))))
+
+
+def test_jet_tagger_fields_are_not_in_raw(events: ak.Array) -> None:
+    assert set(JET_TAGGER_BRANCHES.values()) & set(ak.fields(events.jet.raw)) == set()
 
 
 def test_no_charged_flow_element_above_100_gev(events: ak.Array) -> None:

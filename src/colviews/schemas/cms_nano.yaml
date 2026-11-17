@@ -7,8 +7,9 @@
 # Integer indices the file stores directly (Jet_genJetIdx, GenPart_genPartIdxMother, ...) stay in raw under their
 # NanoAOD names. Jet_genJetIdx points past the stored GenJet in some events, so it is not a valid link as it stands.
 #
-# A canonical float with no value is NaN (docs/DECISIONS.md, D14). The file stores a code there, usually -1 or -9;
-# read_events replaces it, and the fields concerned are marked below. `raw` is left as stored.
+# A canonical float with no value is NaN (docs/DECISIONS.md, D14). The file stores a code there, usually -1 or -9, either
+# in a flag field or in the field itself; read_events replaces it, and the fields concerned are marked below. `raw` is
+# left as stored.
 #
 # `type` names the canonical type of a non-float field (float32 otherwise). It is read only for a collection absent from
 # a file, which has no branch to learn it from; a test keeps every declaration equal to what the file holds.
@@ -111,6 +112,18 @@ collections:
       pu_id: {branch: puId, unit: none, type: int32}
       hadron_flavour: {branch: hadronFlavour, unit: none, type: int32}
       parton_flavour: {branch: partonFlavour, unit: none, type: int32}
+      # Tagger outputs. Where the tagger gave no value the file stores a code in the field itself, given here; the field
+      # is NaN where it equals that code exactly, and keeps any other value.
+      btag_csv_v2: {branch: btagCSVV2, unit: none}  # CSVv2; NaN where the file stores -10
+      btag_deep_b: {branch: btagDeepB, unit: none}  # DeepCSV b+bb; NaN where the file stores -1
+      btag_deep_cvb: {branch: btagDeepCvB, unit: none}  # DeepCSV c vs b+bb; NaN where the file stores -1
+      btag_deep_cvl: {branch: btagDeepCvL, unit: none}  # DeepCSV c vs udsg; NaN where the file stores -1
+      btag_deep_flav_b: {branch: btagDeepFlavB, unit: none}  # DeepJet b+bb+lepb; no code
+      btag_deep_flav_cvb: {branch: btagDeepFlavCvB, unit: none}  # DeepJet c vs b+bb+lepb; no code
+      btag_deep_flav_cvl: {branch: btagDeepFlavCvL, unit: none}  # DeepJet c vs uds+g; no code
+      btag_deep_flav_qg: {branch: btagDeepFlavQG, unit: none}  # DeepJet g vs uds; no code
+      qgl: {branch: qgl, unit: none}  # quark vs gluon likelihood; NaN where the file stores -1
+      pu_id_disc: {branch: puIdDisc, unit: none}  # pile-up ID discriminant, in [-1, 1]; NaN where the file stores -2
     links:
       constituent: {kind: index_table, table: JetPFCands, parent: jetIdx, child: pFCandsIdx, targets: {PFCands: pf_candidate}}
 
@@ -293,7 +306,15 @@ collections:
       dlen_sig: {branch: dlenSig, unit: none}
       dxy: {branch: dxy, unit: length}
       dxy_sig: {branch: dxySig, unit: none}
+      # The angle between the vertex momentum and PV - SV, despite the branch title "acos(p_SV * (SV - PV))": pi minus
+      # the pointing angle, so near pi for a vertex that points back to the PV. Kept as stored, in steps of about 2 mrad
+      # (2^-9 rad) near pi. On the test seed acos(p.(SV - PV)), from x, y, z, PV_x/y/z, pt, eta and phi, lies in
+      # [0.0002, 0.255], and the stored value is pi minus it to within 1.95e-3.
       p_angle: {branch: pAngle, unit: none}
+      # chi2 / ndof of the adaptive vertex fit, and its ndof = 2 sum(w) - 3, sum(w) the sum of its track weights; both
+      # kept as stored. ndof is not an integer, and it is negative when sum(w) < 1.5 (2 of 219 test-seed vertices, both
+      # with 2 tracks); it can also exceed 2 n_tracks - 3 (5 of 219), so n_tracks does not bound it. chi2 is negative
+      # where ndof is, and grows large as ndof nears 0 (-542 on the test seed).
       chi2: {branch: chi2, unit: none}
       ndof: {branch: ndof, unit: none}
       n_tracks: {branch: ntracks, unit: none, type: uint8}

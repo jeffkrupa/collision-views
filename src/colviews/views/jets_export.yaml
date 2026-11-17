@@ -5,7 +5,8 @@
 # `nullable` lists features that can legitimately have no value (D14): NaN or null becomes 0, with a companion
 # `<feature>_valid`. A NaN or null anywhere else also becomes 0, with no companion, and is counted in the file's
 # `colviews.unexpected_missing` (D27). At the top of a side it covers the jet and event features.
-# `shifted` adds float32 features, value + add - event.<subtract_event>, the event record of the member's jet row.
+# `shifted` adds float32 features, value + add - event.<subtract_event>, the event record of the member's jet row; without
+# `add`, value - event.<subtract_event>.
 # `significances` adds float32 features, value / error or value / sqrt(variance[position]); both must be in the same units.
 # Its value is a member feature or a `shifted` entry.
 # `max_members`: the smallest multiple of 10 truncating no jet of test seed 1001341, plus 50 %, rounded up to a multiple
@@ -15,9 +16,10 @@ truth:
   lists:
     particle: {max_members: 120, features: [delta_eta, delta_phi, log_pt, log_energy, pdg_id]}  # largest 52
 atlas_physlite:
-  jet: [pt, eta, phi, mass, constit_scale_pt, jvt_pass, truth_flavour_ghost, truth_flavour_cone,
-        raw.HadronConeExclTruthLabelID, raw.PartonTruthLabelID,
+  jet: [pt, eta, phi, mass, constit_scale_pt, jvt_pass, f_jvt, qg_n_tracks, qg_tracks_width, qg_tracks_c1,
+        truth_flavour_ghost, truth_flavour_cone, raw.HadronConeExclTruthLabelID, raw.PartonTruthLabelID,
         btagging.gn2v00_pb, btagging.gn2v00_pc, btagging.gn2v00_pu, btagging.dl1dv01_pb, btagging.dl1dv01_pc, btagging.dl1dv01_pu]
+  nullable: [qg_tracks_width, qg_tracks_c1]  # NaN for a jet with no tracks (D14, D32)
   event: [reco_vertex_x, reco_vertex_y, reco_vertex_z, truth_vertex_x, truth_vertex_y, truth_vertex_z, n_vertices, rho, mu]
   lists:
     flow_element_charged:
@@ -42,8 +44,11 @@ atlas_physlite:
       features: [delta_eta, delta_phi, log_pt, log_energy, is_constituent, raw.CENTER_LAMBDA, raw.SECOND_LAMBDA, raw.SECOND_R,
                  raw.EM_PROBABILITY, raw.ISOLATION]
 cms_nano:
-  jet: [pt, eta, phi, mass, raw_factor, area, n_constituents, jet_id, hadron_flavour, parton_flavour, truth_flavour_ghost,
-        truth_flavour_cone]
+  jet: [pt, eta, phi, mass, raw_factor, area, n_constituents, jet_id, pu_id, hadron_flavour, parton_flavour,
+        truth_flavour_ghost, truth_flavour_cone, btag_csv_v2, btag_deep_b, btag_deep_cvb, btag_deep_cvl, btag_deep_flav_b,
+        btag_deep_flav_cvb, btag_deep_flav_cvl, btag_deep_flav_qg, qgl, pu_id_disc]
+  # NaN where the tagger gave no value, which the file codes (D14, D32)
+  nullable: [btag_csv_v2, btag_deep_b, btag_deep_cvb, btag_deep_cvl, qgl, pu_id_disc]
   event: [reco_vertex_x, reco_vertex_y, reco_vertex_z, truth_vertex_x, truth_vertex_y, truth_vertex_z, n_vertices, rho, mu]
   lists:
     pf_candidate:
@@ -65,3 +70,10 @@ cms_nano:
     pf_cluster_hcal: {max_members: 30, features: [delta_eta, delta_phi, log_pt, log_energy, layer, depth, size]}  # largest 11
     pf_cluster_hf: {max_members: 50, features: [delta_eta, delta_phi, log_pt, log_energy, layer, depth, size]}  # largest 30
     pf_cluster_ho: {max_members: 20, features: [delta_eta, delta_phi, log_pt, log_energy, layer, depth, size]}  # largest 6
+    sv:
+      max_members: 20  # largest 4
+      features: [delta_eta, delta_phi, log_pt, log_energy, mass, charge, dlen, dlen_sig, dxy, dxy_sig, p_angle, chi2, ndof, n_tracks]
+      shifted:  # the vertex position relative to the primary vertex, in mm
+        x_wrt_pv: {value: x, subtract_event: reco_vertex_x}
+        y_wrt_pv: {value: y, subtract_event: reco_vertex_y}
+        z_wrt_pv: {value: z, subtract_event: reco_vertex_z}

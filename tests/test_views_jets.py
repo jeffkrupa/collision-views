@@ -488,7 +488,7 @@ def test_the_packaged_config():
     cms = config.reco["cms_nano"]
     assert cms.records == {}
     assert cms.lists["pf_candidate"]["is_constituent"] == FlagLink("constituent")
-    assert cms.lists["track"] == cms.lists["pf_cluster_hf"] == {}
+    assert cms.lists["track"] == cms.lists["pf_cluster_hf"] == cms.lists["sv"] == {}
 
 
 def test_the_view_code_names_no_experiment():

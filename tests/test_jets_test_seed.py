@@ -1,5 +1,6 @@
 """The paired-jet view on the test seed, read back from the files `colviews build jets` writes."""
 
+from collections import Counter
 from pathlib import Path
 
 import awkward as ak
@@ -16,7 +17,7 @@ RECO_SIDES = ("atlas_physlite", "cms_nano")
 SOURCES = ("hepmc3", "atlas_physlite", "cms_nano")
 ASSOCIATION_DELTA_R = 0.4
 ATLAS_LISTS = ("flow_element_charged", "flow_element_neutral", "track", "topo_cluster")
-CMS_DELTA_R_ONLY_LISTS = ("track", "pf_cluster_ecal", "pf_cluster_hcal", "pf_cluster_hf", "pf_cluster_ho")
+CMS_DELTA_R_ONLY_LISTS = ("track", "pf_cluster_ecal", "pf_cluster_hcal", "pf_cluster_hf", "pf_cluster_ho", "sv")
 ALL_LISTS = [
     *(("atlas_physlite", name) for name in ATLAS_LISTS),
     ("cms_nano", "pf_candidate"),
@@ -256,6 +257,39 @@ def test_cms_tracks_and_pf_clusters_are_associated_by_delta_r_only(rows, collect
     members = rows["cms_nano"][collection]
     assert ak.sum(ak.num(members)) > 0
     assert not ak.any(members.associated_by_link)
+
+
+def test_cms_secondary_vertices_of_each_jet_are_those_in_its_cone(rows, sources):
+    """Over every CMS jet of the source, by the vertex's own eta and phi: the number per jet, the one vertex in two
+    cones, which is a member of both, and each row's list equal, field by field and in source order, to its jet's."""
+    events = sources["cms_nano"]
+    columns = (events.jet.eta, events.jet.phi, events.sv.eta, events.sv.phi)
+    cones = []  # per event, per jet: the positions of the vertices strictly within delta R 0.4
+    for jet_eta, jet_phi, sv_eta, sv_phi in zip(*(column.to_list() for column in columns), strict=True):
+        jet_eta, jet_phi = np.array(jet_eta, dtype=np.float64)[:, None], np.array(jet_phi, dtype=np.float64)[:, None]
+        d_phi = (np.array(sv_phi, dtype=np.float64) - jet_phi + np.pi) % (2 * np.pi) - np.pi
+        distance = np.hypot(np.array(sv_eta, dtype=np.float64) - jet_eta, d_phi)
+        cones.append([np.flatnonzero(of_jet < ASSOCIATION_DELTA_R) for of_jet in distance])
+    assert Counter(len(cone) for event in cones for cone in event) == {0: 595, 1: 149, 2: 21, 3: 4, 4: 1}
+
+    cms = rows["cms_nano"]
+    sv_fields = ak.fields(events.sv)
+    row_of_jet = {
+        key: row
+        for row, key in enumerate(zip(_event_positions(sources, cms).tolist(), cms.jet_index.tolist(), strict=True))
+    }
+    for (event, jet), row in row_of_jet.items():
+        assert cms.sv[row][sv_fields].to_list() == events.sv[event][cones[event][jet]].to_list(), (event, jet)
+
+    jets_of_vertex = Counter(
+        (event, int(position)) for event, of_event in enumerate(cones) for cone in of_event for position in cone
+    )
+    shared = [vertex for vertex, n_jets in jets_of_vertex.items() if n_jets > 1]
+    assert len(shared) == 1 and jets_of_vertex[shared[0]] == 2
+    event, position = shared[0]
+    for jet in (jet for jet, cone in enumerate(cones[event]) if position in cone):
+        assert events.sv[event][position].to_list() in cms.sv[row_of_jet[(event, jet)]][sv_fields].to_list()
+    assert not ak.any(cms.sv.associated_by_link)
 
 
 def test_atlas_ghost_flag_count_equals_the_ghost_link_list(rows, sources, truth_jets):

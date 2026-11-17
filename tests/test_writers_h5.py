@@ -473,6 +473,18 @@ def test_shifted_is_value_plus_add_minus_the_event_value_of_each_row(tmp_path):
         assert group["value"][()].tolist() == [[10.0, 20.0, 0.0], [30.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
 
 
+def test_shifted_without_add_is_value_minus_the_event_value(tmp_path):
+    """Every member has a non-zero `error`, so that adding it, or any other member feature, would show."""
+    first = (_member(2.0, value=10.0, error=1.0), _member(1.0, value=20.0, error=2.0))
+    second = (_member(1.0, value=30.0, error=3.0),)
+    rows = _three_sides([_row(2, 0, 0, second, event={"rho": 5.0}), _row(1, 0, 0, first, event={"rho": 1.5})])
+    member = replace(_MEMBER, shifted={"moved": Shifted("value", None, "rho")})
+    config = JetExportConfig({side: replace(_SIDE, event=(), lists={"member": member}) for side in CONFIG.sides})
+    with h5py.File(_write(tmp_path, rows, config)) as file:
+        assert file["reco_a/member/moved"][()].tolist() == [[8.5, 18.5, 0.0], [25.0, 0.0, 0.0]]
+        assert file["reco_a/member/moved"].dtype == np.float32
+
+
 def test_shifted_can_be_the_value_of_a_significance(tmp_path):
     members = (_member(2.0, value=9.0, error=1.0, cov=[100.0, 4.0]),)
     significances = {"sig": Significance("moved", variance="cov", position=1)}
@@ -731,6 +743,10 @@ def test_load_jet_export_config_reads_the_declared_shape():
     pf_candidate = config.sides["cms_nano"].lists["pf_candidate"]
     assert pf_candidate.significances["dz_significance"] == Significance("dz", error="dz_err")
     assert pf_candidate.nullable == {"d0", "dz", "trk_chi2", "d0_significance", "dz_significance"}
+    # A `shifted` entry without `add` adds nothing.
+    assert config.sides["cms_nano"].lists["sv"].shifted == {
+        f"{coordinate}_wrt_pv": Shifted(coordinate, None, f"reco_vertex_{coordinate}") for coordinate in "xyz"
+    }
 
 
 def test_a_missing_config_key_raises(monkeypatch):

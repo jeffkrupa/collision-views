@@ -114,12 +114,14 @@ def _assert_stored(
 
 
 def _shifted_expected(side_rows: ak.Array, list_name: str, entry: Shifted) -> np.ndarray:
-    """value + add - event.<subtract_event>, float64, flat, in the order of the Parquet rows' members."""
+    """value + add - event.<subtract_event>, with no add if None, float64, flat, in the order of the rows' members."""
     members = ak.flatten(side_rows[list_name])
     n_members = ak.to_numpy(ak.num(side_rows[list_name]))
     of_event = np.repeat(ak.to_numpy(side_rows["event"][entry.subtract_event]).astype(np.float64), n_members)
     value = ak.to_numpy(_field(members, entry.value)).astype(np.float64)
-    return value + ak.to_numpy(_field(members, entry.add)).astype(np.float64) - of_event
+    if entry.add is not None:
+        value = value + ak.to_numpy(_field(members, entry.add)).astype(np.float64)
+    return value - of_event
 
 
 def _significance_expected(side: str, list_name: str, name: str, side_rows: ak.Array) -> np.ndarray:
@@ -173,15 +175,86 @@ def test_round_trip_of_every_list(file, rows, side, list_name):
 
 @pytest.mark.parametrize("side", SIDES)
 def test_round_trip_of_jet_and_event_features(file, rows, side):
+    """Equal to the Parquet rows, a nullable feature's NaN stored as 0 with False in its `_valid`."""
     side_config = CONFIG.sides[side]
     parquet_rows = _parquet_row_of_file_row(file, rows, side)
     for block, names, records in (("jet", side_config.jet, rows[side]), ("event", side_config.event, None)):
         for name in names:
             source = rows[side]["event"] if records is None else records
             expected = ak.to_numpy(_field(source, name))[parquet_rows]
-            stored = file[side][block][name.replace(".", "_")][()]
-            assert np.array_equal(stored, expected), f"{side}/{block}/{name}"
-            assert stored.dtype == expected.dtype, f"{side}/{block}/{name}"
+            group, file_name, where = file[side][block], name.replace(".", "_"), f"{side}/{block}/{name}"
+            stored = group[file_name][()]
+            if name in side_config.nullable:
+                has_value = ~np.isnan(expected)
+                assert np.array_equal(group[f"{file_name}_valid"][()], has_value), where
+                expected = np.where(has_value, expected, 0).astype(expected.dtype)
+            assert np.array_equal(stored, expected), where
+            assert stored.dtype == expected.dtype, where
+
+
+# The tagger features of docs/DECISIONS.md D32, and those with a code for "no value" on the test seed's jets (D14).
+NEW_JET_FEATURES = {
+    "atlas_physlite": ("f_jvt", "qg_n_tracks", "qg_tracks_width", "qg_tracks_c1"),
+    "cms_nano": (
+        "pu_id", "btag_csv_v2", "btag_deep_b", "btag_deep_cvb", "btag_deep_cvl", "btag_deep_flav_b",
+        "btag_deep_flav_cvb", "btag_deep_flav_cvl", "btag_deep_flav_qg", "qgl", "pu_id_disc",
+    ),
+}  # fmt: skip
+# Of the file's rows, how many have no value (`_valid` False) in each nullable jet feature.
+NULLABLE_JET_FEATURES = {
+    "atlas_physlite": {"qg_tracks_width": 71, "qg_tracks_c1": 71},
+    "cms_nano": {
+        "btag_csv_v2": 94, "btag_deep_b": 112, "btag_deep_cvb": 112, "btag_deep_cvl": 112, "qgl": 41, "pu_id_disc": 0,
+    },  # fmt: skip
+}
+
+
+@pytest.mark.parametrize("side", RECO_SIDES)
+def test_tagger_features_have_valid_flags_exactly_for_the_nullable_ones(file, rows, side):
+    """Every tagger is exported, a `_valid` companion exists for the features with a code and for no other jet feature,
+    and it is False exactly where the jet view holds NaN."""
+    jet = file[side]["jet"]
+    assert set(NEW_JET_FEATURES[side]) <= set(jet)
+    assert CONFIG.sides[side].nullable == set(NULLABLE_JET_FEATURES[side])
+    valid_flags = {name for name in jet if name.endswith("_valid")}
+    assert valid_flags == {f"{name}_valid" for name in NULLABLE_JET_FEATURES[side]}
+    parquet_rows = _parquet_row_of_file_row(file, rows, side)
+    for name in NEW_JET_FEATURES[side]:
+        values = ak.to_numpy(rows[side][name])[parquet_rows]
+        if name in NULLABLE_JET_FEATURES[side]:
+            assert np.array_equal(jet[f"{name}_valid"][()], ~np.isnan(values)), name
+        else:
+            assert not np.isnan(values.astype(np.float64)).any(), name
+    n_no_value = {name: np.count_nonzero(~jet[f"{name}_valid"][()]) for name in NULLABLE_JET_FEATURES[side]}
+    assert n_no_value == NULLABLE_JET_FEATURES[side]
+
+
+def test_cms_secondary_vertices_are_padded_to_20_with_their_position_relative_to_the_primary_vertex(file, rows):
+    """x_wrt_pv, y_wrt_pv, z_wrt_pv [mm]: the vertex position minus the row's reco_vertex_x, y, z, member by member in
+    decreasing pT, recomputed here from the Parquet rows."""
+    group = file["cms_nano/sv"]
+    n_rows = len(file["cms_nano/key/seed"])
+    expected_names = {
+        "delta_eta", "delta_phi", "log_pt", "log_energy", "mass", "charge", "dlen", "dlen_sig", "dxy", "dxy_sig",
+        "p_angle", "chi2", "ndof", "n_tracks", "x_wrt_pv", "y_wrt_pv", "z_wrt_pv", "mask", "n_total",
+    }  # fmt: skip
+    assert set(group) == expected_names
+    for name in expected_names - {"n_total"}:
+        assert group[name].shape == (n_rows, 20), name
+
+    parquet_rows = _parquet_row_of_file_row(file, rows, "cms_nano")
+    cms = rows["cms_nano"][parquet_rows]
+    assert np.array_equal(group["n_total"][()], ak.to_numpy(ak.num(cms.sv)))
+    assert ak.sum(ak.num(cms.sv)) > 0
+    for coordinate in ("x", "y", "z"):
+        stored = group[f"{coordinate}_wrt_pv"][()]
+        vertex = cms["event"][f"reco_vertex_{coordinate}"].to_list()
+        positions = cms.sv[coordinate].to_list()
+        for row, (members, log_pt) in enumerate(zip(positions, cms.sv.log_pt.to_list(), strict=True)):
+            order = _expected_member_order(np.array(log_pt))
+            expected = np.array([members[i] - vertex[row] for i in order], dtype=np.float32)
+            assert np.array_equal(stored[row, : len(expected)], expected), (coordinate, row)
+            assert not stored[row, len(expected) :].any(), (coordinate, row)
 
 
 def test_no_jet_is_truncated_on_the_test_seed(file):
